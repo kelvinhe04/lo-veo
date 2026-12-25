@@ -1,0 +1,436 @@
+// Recolecta calificaciones, votos y calendario de anime y C-dramas y deja JSON listos para la página.
+// Se ejecuta cada media hora en GitHub Actions; cada pasada parte de lo que dejó la anterior.
+//
+//   node tools/recolectar.mjs            anime y dramas
+//   node tools/recolectar.mjs anime      solo anime
+//   node tools/recolectar.mjs drama      solo dramas
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { CAMPOS, deAnilist, deMdl, fechaMdl } from '../src/comun.js';
+
+const CARPETA = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'data');
+const UA = { 'User-Agent': 'lo-veo-tierlist/1.0' };
+const AHORA = Math.floor(Date.now() / 1000);
+const DIA = Math.floor(AHORA / 86400);
+const HORA = 3600;
+const DIAS_HISTORIAL = 60;
+
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+async function leer(nombre, defecto) {
+  try {
+    return JSON.parse(await readFile(path.join(CARPETA, nombre), 'utf8'));
+  } catch {
+    return defecto;
+  }
+}
+const guardar = (nombre, datos) => writeFile(path.join(CARPETA, nombre), JSON.stringify(datos));
+
+async function json(url, opciones = {}, intentos = 3) {
+  for (let i = 1; ; i++) {
+    try {
+      const r = await fetch(url, {
+        ...opciones,
+        headers: { ...UA, ...opciones.headers },
+        signal: AbortSignal.timeout(opciones.limite ?? 40000),
+      });
+      if (r.status === 429) {
+        await espera((Number(r.headers.get('retry-after')) || 30) * 1000);
+        throw new Error('429');
+      }
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } catch (e) {
+      if (i >= intentos) throw new Error(`${url.slice(0, 90)}: ${e.message}`);
+      await espera(1500 * i);
+    }
+  }
+}
+
+/** Recorre una lista con varias peticiones a la vez; un fallo suelto no detiene al resto. */
+async function enParalelo(lista, n, tarea) {
+  let i = 0;
+  let fallos = 0;
+  await Promise.all(
+    Array.from({ length: n }, async () => {
+      while (i < lista.length) {
+        const x = lista[i++];
+        try {
+          await tarea(x);
+        } catch (e) {
+          fallos++;
+          if (fallos <= 3) log('  fallo:', e.message);
+        }
+      }
+    }),
+  );
+  return fallos;
+}
+
+// ---------------------------------------------------------------- anime
+
+async function anilist(query, variables) {
+  const r = await json('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, variables }),
+  });
+  if (r?.errors) throw new Error(`AniList: ${r.errors[0].message}`);
+  return r.data;
+}
+
+function temporadas() {
+  const nombres = ['WINTER', 'SPRING', 'SUMMER', 'FALL'];
+  const d = new Date();
+  const i = d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3);
+  return [-1, 0, 1].map((x) => ({ season: nombres[(i + x) % 4], year: Math.floor((i + x) / 4) }));
+}
+
+async function recolectarAnime() {
+  const previo = await leer('anime.json', { titulos: [] });
+  const mapa = new Map(previo.titulos.map((t) => [t.id, t]));
+  const [ant, act, sig] = temporadas();
+  const paginas = (filtro, n) => Array.from({ length: n }, (_, i) => [filtro, i + 1]);
+  const consultas = [
+    ...paginas('status:RELEASING,sort:POPULARITY_DESC', 4),
+    ...paginas(`season:${act.season},seasonYear:${act.year},sort:POPULARITY_DESC`, 2),
+    ...paginas(`season:${ant.season},seasonYear:${ant.year},sort:POPULARITY_DESC`, 2),
+    ...paginas(`season:${sig.season},seasonYear:${sig.year},sort:POPULARITY_DESC`, 1),
+    ...paginas('status:NOT_YET_RELEASED,sort:POPULARITY_DESC', 1),
+    ...paginas('sort:POPULARITY_DESC', 8),
+    ...paginas('sort:SCORE_DESC', 4),
+    ...paginas('countryOfOrigin:"CN",sort:POPULARITY_DESC', 2),
+  ];
+  const vistos = new Set();
+  let fallos = 0;
+  for (const [filtro, pagina] of consultas) {
+    const inicio = Date.now();
+    try {
+      const d = await anilist(
+        `query($p:Int){Page(page:$p,perPage:50){media(type:ANIME,isAdult:false,${filtro}){${CAMPOS}}}}`,
+        { p: pagina },
+      );
+      for (const m of d.Page.media) {
+        if (m.format === 'MUSIC') continue;
+        vistos.add(m.id);
+        mapa.set(m.id, deAnilist(m, mapa.get(m.id)));
+      }
+    } catch (e) {
+      fallos++;
+      log('  fallo:', e.message);
+    }
+    // AniList permite 30 consultas por minuto.
+    await espera(Math.max(0, 2100 - (Date.now() - inicio)));
+  }
+  log(`anime: ${vistos.size} títulos de AniList, ${fallos} consultas fallidas`);
+  // Si algo falló se conserva lo anterior; si no, salen los que ya no aparecen en ninguna lista.
+  const titulos = [...mapa.values()].filter((t) => fallos > 0 || vistos.has(t.id));
+
+  await Promise.all([sumarKitsu(titulos, previo), sumarMal(titulos, previo)]);
+  const salida = { gen: AHORA, kitDia: previo.kitDia, malDia: previo.malDia, titulos };
+  await guardar('anime.json', salida);
+  return titulos;
+}
+
+const votosKitsu = (a) => Object.values(a.ratingFrequencies ?? {}).reduce((s, n) => s + Number(n), 0);
+
+async function sumarKitsu(titulos, previo) {
+  const porId = new Map(titulos.map((t) => [String(t.id), t]));
+  const trozos = (l) => Array.from({ length: Math.ceil(l.length / 20) }, (_, i) => l.slice(i * 20, i * 20 + 20));
+  const poner = (t, a) => {
+    if (a?.averageRating) t.src.kit = [Math.round(Number(a.averageRating) * 10) / 100, votosKitsu(a)];
+  };
+  const nuevos = titulos.filter((t) => t.kit === undefined);
+  await enParalelo(trozos(nuevos), 3, async (g) => {
+    const r = await json(
+      `https://kitsu.io/api/edge/mappings?filter[externalSite]=anilist/anime&filter[externalId]=${g.map((t) => t.id).join(',')}` +
+        '&include=item&page[limit]=20&fields[anime]=averageRating,ratingFrequencies',
+    );
+    const anime = new Map((r.included ?? []).map((a) => [a.id, a.attributes]));
+    for (const m of r.data) {
+      const t = porId.get(m.attributes.externalId);
+      const id = m.relationships.item.data?.id;
+      if (!t || !id) continue;
+      t.kit = Number(id);
+      poner(t, anime.get(id));
+    }
+    // 0 = Kitsu no lo tiene: no se vuelve a preguntar en cada pasada.
+    for (const t of g) t.kit ??= 0;
+  });
+  const completo = previo.kitDia !== DIA;
+  const refrescar = titulos.filter((t) => t.kit > 0 && !nuevos.includes(t) && (completo || t.est === 'emision'));
+  const porKitsu = new Map(refrescar.map((t) => [String(t.kit), t]));
+  await enParalelo(trozos(refrescar), 3, async (g) => {
+    const r = await json(
+      `https://kitsu.io/api/edge/anime?filter[id]=${g.map((t) => t.kit).join(',')}&page[limit]=20&fields[anime]=averageRating,ratingFrequencies`,
+    );
+    for (const a of r.data) poner(porKitsu.get(a.id), a.attributes);
+  });
+  previo.kitDia = DIA;
+  log(`anime: Kitsu, ${titulos.filter((t) => t.src.kit).length} con calificación`);
+}
+
+async function sumarMal(titulos, previo) {
+  if (previo.malDia === DIA) return;
+  const porMal = new Map(titulos.filter((t) => t.mal).map((t) => [t.mal, t]));
+  const rutas = [
+    ...[1, 2, 3, 4].map((p) => `seasons/now?page=${p}`),
+    ...Array.from({ length: 14 }, (_, i) => `top/anime?filter=bypopularity&page=${i + 1}`),
+    ...Array.from({ length: 6 }, (_, i) => `top/anime?page=${i + 1}`),
+  ];
+  let n = 0;
+  try {
+    for (const ruta of rutas) {
+      const r = await json(`https://api.jikan.moe/v4/${ruta}`, { limite: 12000 }, 2);
+      for (const a of r?.data ?? []) {
+        const t = porMal.get(a.mal_id);
+        if (t && a.score) {
+          t.src.mal = [a.score, a.scored_by ?? 0];
+          n++;
+        }
+      }
+      await espera(1100);
+    }
+    previo.malDia = DIA;
+  } catch (e) {
+    log('  MyAnimeList (Jikan) no responde, se conserva lo anterior:', e.message);
+  }
+  log(`anime: MyAnimeList, ${n} calificaciones`);
+}
+
+// ---------------------------------------------------------------- dramas
+
+const MDL = 'https://kuryana.tbdh.app';
+const PAIS = { 'Chinese Drama': 'CN', 'Taiwanese Drama': 'TW', 'Hong Kong Drama': 'HK' };
+const DESFASE = { 'Asia/Shanghai': 8, 'Asia/Taipei': 8, 'Asia/Hong_Kong': 8, 'Asia/Bangkok': 7, 'Asia/Tokyo': 9, 'Asia/Seoul': 9 };
+/** "December 24, 2026 9:00 PM" en la zona dada -> segundos UTC. */
+function instante(s, zona) {
+  const d = fechaMdl(s);
+  const h = /(\d{1,2}):(\d{2})\s*(AM|PM)/.exec(s);
+  if (!d || d.length < 10) return null;
+  const hora = h ? (Number(h[1]) % 12) + (h[3] === 'PM' ? 12 : 0) : 12;
+  return Date.parse(`${d}T00:00:00Z`) / 1000 + (hora - (DESFASE[zona] ?? 8)) * HORA + (h ? Number(h[2]) * 60 : 0);
+}
+async function recolectarDramas() {
+  const previo = await leer('drama.json', { titulos: [], trimestres: {} });
+  const mapa = new Map(previo.titulos.map((t) => [t.id, t]));
+  const trimestres = previo.trimestres ?? {};
+
+  // 1. Qué dramas hay: una lista por trimestre. Los antiguos se repasan de vez en cuando.
+  const d = new Date();
+  const actual = d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3);
+  const claves = Array.from({ length: actual + 1 - 2014 * 4 + 1 }, (_, i) => 2014 * 4 + i);
+  const pendientes = claves.filter((q) => !trimestres[q]);
+  const viejos = claves.filter((q) => trimestres[q] && q < actual - 1).sort((a, b) => trimestres[a] - trimestres[b]);
+  const recientes = claves.filter((q) => q >= actual - 1 && AHORA - (trimestres[q] ?? 0) > 3 * HORA);
+  const pedir = [...new Set([...recientes, ...pendientes, ...viejos.slice(0, 1)])];
+  // Lo reciente poco popular queda aparte: entra solo si tiene episodios en la agenda de la semana.
+  const reserva = new Map();
+  await enParalelo(pedir, 4, async (q) => {
+    const lista = await json(`${MDL}/seasonal/${Math.floor(q / 4)}/${(q % 4) + 1}`);
+    for (const x of lista ?? []) {
+      if (!PAIS[x.type] || !x.popularity) continue;
+      const cerca = q >= actual - 1;
+      const entra = mapa.has(x.id) || x.popularity <= (cerca ? 16000 : 3200);
+      if (!entra && !cerca) continue;
+      const t = mapa.get(x.id) ?? { k: 'd', id: x.id, src: {}, rev: 0 };
+      t.slug = x.url.replace(/^\//, '');
+      t.t = x.title;
+      t.img = x.cover;
+      t.org = PAIS[x.type];
+      t.gen = x.genres;
+      t.ini ??= fechaMdl(x.released);
+      t.rkPop = x.popularity;
+      if (x.rating) t.src.mdl = [x.rating, t.src.mdl?.[1] ?? 0];
+      (entra ? mapa : reserva).set(x.id, t);
+    }
+    trimestres[q] = AHORA;
+  });
+  log(`dramas: ${mapa.size} títulos en ${Object.keys(trimestres).length} trimestres`);
+
+  // 2. Episodios de los próximos días con su hora.
+  const agenda = new Map();
+  try {
+    for (const dia of await json(`${MDL}/schedule`)) {
+      for (const i of dia.items) {
+        if (reserva.has(i.id)) mapa.set(i.id, reserva.get(i.id));
+        if (!mapa.has(i.id)) continue;
+        const l = agenda.get(i.id) ?? new Map();
+        for (const e of i.episodes) {
+          const ep = Number(/(\d+)\s*$/.exec(e.title)?.[1]);
+          const at = instante(e.date, i.timezone);
+          if (ep && at) l.set(ep, at);
+        }
+        agenda.set(i.id, l);
+      }
+    }
+  } catch (e) {
+    log('  fallo:', e.message);
+  }
+
+  // 3. Fichas: primero lo que está en emisión, luego lo que lleva más tiempo sin revisar.
+  const todos = [...mapa.values()];
+  const urgentes = todos.filter((t) => agenda.has(t.id) || t.est === 'emision' || !t.rev);
+  const resto = todos.filter((t) => !urgentes.includes(t)).sort((a, b) => a.rev - b.rev).slice(0, 40);
+  const fallosFicha = await enParalelo([...urgentes, ...resto], 5, async (t) => {
+    const r = await json(`${MDL}/v2/dramas/${t.slug}`);
+    if (r === null) {
+      mapa.delete(t.id);
+      return;
+    }
+    deMdl(t, r.data);
+    t.rev = AHORA;
+  });
+  log(`dramas: ${urgentes.length + resto.length} fichas, ${fallosFicha} fallos`);
+
+  // 4. Estado y próximo episodio.
+  const hoy = new Date(AHORA * 1000 + 8 * HORA * 1000).toISOString().slice(0, 10);
+  const enEmision = [];
+  for (const t of mapa.values()) {
+    const eps = agenda.get(t.id);
+    if (eps) t.ag = Object.fromEntries(eps);
+    else if (t.ag && Object.values(t.ag).every((at) => at < AHORA - 2 * 86400)) delete t.ag;
+    const futuros = Object.entries(t.ag ?? {}).filter(([, at]) => at > AHORA);
+    if (!t.ini || t.ini.length < 10) t.est = t.ini && t.ini < hoy.slice(0, 4) ? 'completo' : 'proximo';
+    else if (t.ini > hoy) t.est = 'proximo';
+    else if (futuros.length || (t.fin && t.fin.length === 10 && t.fin >= hoy)) t.est = 'emision';
+    else if (t.fin) t.est = 'completo';
+    else t.est = AHORA - Date.parse(t.ini) / 1000 > 200 * 86400 ? 'completo' : 'emision';
+    if (t.est === 'emision') enEmision.push(t);
+  }
+  // Los capítulos ya emitidos salen de la lista de episodios de cada drama.
+  await enParalelo(enEmision.filter((t) => AHORA - (t.revEp ?? 0) > 3 * HORA), 5, async (t) => {
+    const r = await json(`${MDL}/v2/dramas/${t.slug}/episodes`);
+    t.fe = (r?.data?.episodes ?? []).map((e) => fechaMdl(e.air_date));
+    t.revEp = AHORA;
+  });
+  for (const t of mapa.values()) {
+    if (t.est !== 'emision' && t.est !== 'proximo') {
+      t.prox = null;
+      t.emi = t.eps;
+      delete t.fe;
+      delete t.revEp;
+      delete t.ag;
+      delete t.cad;
+      continue;
+    }
+    // Hora habitual: la del último episodio con hora conocida; si no, mediodía de China.
+    const horas = Object.values(t.ag ?? {});
+    const hora = horas.length ? (((horas[0] + 8 * HORA) % 86400) + 86400) % 86400 : 12 * HORA;
+    const cal = new Map((t.fe ?? []).map((f, i) => [i + 1, f?.length === 10 ? Date.parse(f) / 1000 - 8 * HORA + hora : null]));
+    for (const [ep, at] of Object.entries(t.ag ?? {})) cal.set(Number(ep), at);
+    const conFecha = [...cal].filter(([, at]) => at).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+    const pasados = conFecha.filter(([, at]) => at <= AHORA);
+    t.emi = pasados.length ? Math.max(...pasados.map(([ep]) => ep)) : 0;
+    // Algunas agendas repiten capítulos viejos para quien ve gratis: solo cuentan los que siguen.
+    const futuros = conFecha.filter(([ep, at]) => at > AHORA && ep > t.emi);
+    if (t.est === 'emision' && !t.emi && futuros.length) t.est = 'proximo';
+    t.cad = cadenciaDrama(conFecha);
+    if (futuros.length) {
+      const at = futuros[0][1];
+      const juntos = futuros.filter(([, x]) => x === at).map(([ep]) => ep);
+      t.prox = { ep: Math.min(...juntos), at, ...(juntos.length > 1 ? { hasta: Math.max(...juntos) } : {}), ...(horas.length ? {} : { aprox: 1 }) };
+    } else if (t.est === 'proximo' && t.ini?.length === 10) {
+      t.prox = { ep: 1, at: Date.parse(t.ini) / 1000 - 8 * HORA + 12 * HORA, aprox: 1 };
+    } else t.prox = null;
+    // Ya salió el último capítulo aunque la ficha todavía no lo diga.
+    if (t.est === 'emision' && !futuros.length && t.eps && t.emi >= t.eps) t.est = 'completo';
+  }
+
+  const titulos = [...mapa.values()].filter((t) => t.rev);
+  // Se guarda antes de cotejar con las otras páginas, que es lo más lento y lo menos urgente.
+  await guardar('drama.json', { gen: AHORA, trimestres, titulos });
+  await sumarOtrasFuentes(titulos);
+  await guardar('drama.json', { gen: AHORA, trimestres, titulos });
+  return titulos;
+}
+
+/** Cuántos episodios salen por semana y en qué días, mirando los siete días más próximos con datos. */
+function cadenciaDrama(conFecha) {
+  if (conFecha.length < 3) return undefined;
+  const ultimo = conFecha.at(-1)[1];
+  const desde = Math.min(AHORA, ultimo - 6 * 86400);
+  const semana = conFecha.filter(([, at]) => at >= desde && at < desde + 7 * 86400);
+  if (!semana.length) return undefined;
+  const dias = [...new Set(semana.map(([, at]) => new Date((at + 8 * HORA) * 1000).getUTCDay()))].sort();
+  return { eps: semana.length, dias };
+}
+
+const limpio = (s) => (s ?? '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
+
+async function sumarOtrasFuentes(titulos) {
+  const cola = titulos.filter((t) => t.rev && t.t2 && t.ini).sort((a, b) => (a.revOt ?? 0) - (b.revOt ?? 0));
+  const lote = [...cola.filter((t) => !t.revOt).slice(0, 200), ...cola.filter((t) => t.revOt && AHORA - t.revOt > 20 * HORA).slice(0, 60)];
+  await enParalelo(lote, 4, async (t) => {
+    const anio = Number(t.ini.slice(0, 4));
+    const [b, v] = await Promise.all([
+      json('https://api.bgm.tv/v0/search/subjects?limit=8', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keyword: t.t2, filter: { type: [6], air_date: [`>=${anio - 1}-06-01`, `<${anio + 1}-07-01`] } }),
+      }).catch(() => undefined),
+      t.tvm === undefined
+        ? json(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(t.t)}`).catch(() => undefined)
+        : t.tvm
+          ? json(`https://api.tvmaze.com/shows/${t.tvm}`).then((show) => (show ? [{ show }] : [])).catch(() => undefined)
+          : [],
+    ]);
+    const nombre = limpio(t.t2);
+    const s = (b?.data ?? []).find((x) => limpio(x.name) === nombre || limpio(x.name_cn) === nombre);
+    if (s) {
+      t.bgm = s.id;
+      if (s.rating?.total) t.src.bgm = [s.rating.score, s.rating.total];
+    }
+    if (v) {
+      const m = v.find(
+        ({ show }) =>
+          show.id === t.tvm ||
+          (show.language === 'Chinese' && limpio(show.name) === limpio(t.t) && Math.abs(Number(show.premiered?.slice(0, 4)) - anio) <= 1),
+      )?.show;
+      t.tvm = m?.id ?? t.tvm ?? 0;
+      if (m) {
+        t.imdb = m.externals?.imdb ?? undefined;
+        if (m.rating?.average) t.src.tvm = [m.rating.average, 0];
+      }
+    }
+    t.revOt = AHORA;
+    // TVmaze acepta 20 consultas cada 10 segundos.
+    await espera(1600);
+  });
+  log(`dramas: ${lote.length} cotejados con Bangumi y TVmaze`);
+}
+
+// ---------------------------------------------------------------- historial
+
+/** Una foto diaria de [calificación x100, votos] por título, para dibujar cómo se mueve cada uno. */
+async function anotarHistorial(clave, titulos, fuente) {
+  const nombre = `historial-${clave}.json`;
+  const h = await leer(nombre, { t: {} });
+  for (const t of titulos) {
+    const s = t.src[fuente];
+    if (!s?.[1]) continue;
+    const l = (h.t[t.id] ??= []);
+    const punto = [DIA, Math.round(s[0] * 100), s[1]];
+    // Dentro del mismo día manda la primera foto: así "hoy" se compara siempre con el inicio del día.
+    if (l.at(-1)?.[0] !== DIA) l.push(punto);
+    while (l.length && l[0][0] < DIA - DIAS_HISTORIAL) l.shift();
+  }
+  const vivos = new Set(titulos.map((t) => String(t.id)));
+  for (const id of Object.keys(h.t)) if (!vivos.has(id)) delete h.t[id];
+  await guardar(nombre, h);
+}
+
+// ---------------------------------------------------------------- inicio
+
+await mkdir(CARPETA, { recursive: true });
+const cual = process.argv[2];
+const tareas = [];
+if (cual !== 'drama') tareas.push(['anime', async () => anotarHistorial('anime', await recolectarAnime(), 'al')]);
+if (cual !== 'anime') tareas.push(['dramas', async () => anotarHistorial('drama', await recolectarDramas(), 'mdl')]);
+const res = await Promise.allSettled(tareas.map(([, f]) => f()));
+res.forEach((r, i) => r.status === 'rejected' && log(`${tareas[i][0]}: ERROR`, r.reason));
+log('listo');
+if (res.every((r) => r.status === 'rejected')) process.exit(1);

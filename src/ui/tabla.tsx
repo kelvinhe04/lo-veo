@@ -1,0 +1,109 @@
+import { useSignal } from '@preact/signals';
+import { useEffect } from 'preact/hooks';
+import { mostrar } from '../datos';
+import { claveDe, enlaceTitulo, historial, minuto, quitarFiltros, ruta } from '../estado';
+import { nota, tier, votos } from '../puntaje';
+import { corto, dec, falta, nf, nombreEp, ritmo } from '../texto';
+import type { Titulo } from '../tipos';
+import { recientes } from '../datos';
+import { Vacio } from './piezas';
+import { filtrados } from './tiers';
+
+type Col = 'nota' | 'votos' | 'hoy' | 'pop' | 'prox' | 'eps';
+const COLS: [Col, string][] = [
+  ['nota', 'Nota'],
+  ['votos', 'Votos'],
+  ['hoy', 'Votos de hoy'],
+  ['pop', 'La siguen'],
+  ['prox', 'Próximo episodio'],
+  ['eps', 'Episodios'],
+];
+
+/** Votos ganados desde la primera foto del día. */
+export function votosHoy(t: Titulo): number | null {
+  const cat = t.k === 'a' ? 'anime' : 'drama';
+  const u = historial.value[cat][t.id]?.at(-1);
+  const v = t.src[t.k === 'a' ? 'al' : 'mdl']?.[1];
+  return u && v ? v - u[2] : null;
+}
+
+export function Tabla() {
+  const orden = useSignal<{ c: Col; sube: boolean }>({ c: 'nota', sube: false });
+  const cuantos = useSignal(60);
+  const { c, sube } = orden.value;
+  const s = minuto.value;
+  const valor = (t: Titulo): number | null =>
+    c === 'nota' ? nota(t) : c === 'votos' ? votos(t) : c === 'hoy' ? votosHoy(t) : c === 'pop' ? t.pop : c === 'eps' ? t.eps : t.prox && t.prox.at > s ? t.prox.at : null;
+  const todos = filtrados()
+    .map((t) => [t, valor(t)] as const)
+    .sort(([, a], [, b]) => (a === null ? (b === null ? 0 : 1) : b === null ? -1 : sube ? a - b : b - a));
+  const l = todos.slice(0, cuantos.value);
+  const claves = l.map(([t]) => claveDe(t));
+  useEffect(() => mostrar(claves), [claves.join()]);
+  const ordenar = (n: Col) => (orden.value = c === n ? { c, sube: !sube } : { c: n, sube: n === 'prox' });
+
+  if (!l.length)
+    return (
+      <Vacio titulo="Nada cumple con todos esos filtros">
+        <button class="boton" onClick={quitarFiltros}>Quitar filtros</button>
+      </Vacio>
+    );
+  return (
+    <div class="tabla-caja">
+      <table class="tabla">
+        <thead>
+          <tr>
+            <th class="n">N.º</th>
+            <th>Título</th>
+            {COLS.map(([k, n]) => (
+              <th key={k} class={`c-${k}`} aria-sort={c === k ? (sube ? 'ascending' : 'descending') : undefined}>
+                <button onClick={() => ordenar(k)}>{n}</button>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {l.map(([t], i) => {
+            const n = nota(t);
+            const g = tier(t);
+            const hoy = votosHoy(t);
+            return (
+              <tr key={t.id} class={recientes.value.has(claveDe(t)) ? 'cambio' : ''}>
+                <td class="n">{i + 1}</td>
+                <td class="t">
+                  <a href={enlaceTitulo(t)}>
+                    <img src={t.img} alt="" loading="lazy" width="36" height="51" />
+                    <span>
+                      <b>{t.t}</b>
+                      {t.t2 && <span>{t.t2}</span>}
+                    </span>
+                  </a>
+                </td>
+                <td class="c-nota">
+                  <span class={`ficha-tier t${g === '-' ? 'n' : g}`}>{g === '-' ? '?' : g}</span>
+                  {n === null ? 'Sin nota' : dec(n, 2)}
+                </td>
+                <td class="c-votos">{nf.format(votos(t))}</td>
+                <td class="c-hoy">{hoy === null ? '' : hoy > 0 ? `+${nf.format(hoy)}` : '0'}</td>
+                <td class="c-pop">{corto(t.pop)}</td>
+                <td class="c-prox">
+                  {t.est === 'completo' ? 'Completo' : t.prox && t.prox.at > s ? (
+                    <>
+                      <b>{t.est === 'proximo' ? 'Estreno' : `Ep ${nombreEp(t.prox)}`} en {falta(t.prox.at, s)}</b>
+                      <span>{ritmo(t)}</span>
+                    </>
+                  ) : t.est === 'proximo' ? 'Por estrenar' : t.est === 'emision' ? 'En emisión, sin fecha' : 'En pausa'}
+                </td>
+                <td class="c-eps">{t.est === 'completo' || t.emi == null ? (t.eps ?? '?') : `${t.emi} de ${t.eps ?? '?'}`}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {todos.length > l.length && (
+        <button class="boton" onClick={() => (cuantos.value += 100)}>Ver más ({todos.length - l.length})</button>
+      )}
+      {ruta.value.cat === 'drama' && <p class="nota-pie">En dramas, "La siguen" es la cantidad de personas que lo tienen en su lista de MyDramaList.</p>}
+    </div>
+  );
+}

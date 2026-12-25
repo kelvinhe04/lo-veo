@@ -1,0 +1,183 @@
+// Recorre en headless lo que haría una persona: node pruebas/flujos.mjs
+import { chromium } from 'playwright-core';
+import { readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+const BASE = process.env.URL_BASE ?? 'http://localhost:4173/';
+const nav = await chromium.launch({ headless: true, channel: 'chrome' });
+let mal = 0;
+const ok = (n, c, x = '') => (console.log(c ? 'bien ' : 'MAL  ', n, x), c || mal++);
+async function abrir(ruta) {
+  const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 }, locale: 'es-PA', timezoneId: 'America/Panama', acceptDownloads: true });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => ok('sin errores de página', false, e.message));
+  await p.goto(BASE + ruta);
+  await p.waitForSelector('.tier .poster:not(.hueso), .calendario, .tabla, .vacio, .milista', { timeout: 20000 });
+  return p;
+}
+const lista = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('lo-veo:lista') ?? '{}'));
+
+const pruebas = {
+  async progreso() {
+    const p = await abrir('#/anime');
+    await p.getByRole('button', { name: 'En emisión' }).click();
+    const n = await p.locator('.poster').count();
+    ok('filtro en emisión', n > 20 && (await p.locator('.franja.completo').count()) === 0, `${n} pósters`);
+    const primero = p.locator('.poster').first();
+    const titulo = await primero.locator('.titulo').innerText();
+    await primero.click();
+    await p.locator('.ficha .veredicto').waitFor();
+    ok('abre la ficha', (await p.locator('.ficha h2').innerText()) === titulo, titulo);
+    await p.locator('.ficha').getByRole('button', { name: 'Viendo' }).click();
+    await p.locator('.ficha').getByRole('button', { name: 'Sumar un episodio' }).click();
+    await p.locator('.ficha').getByRole('button', { name: 'Sumar un episodio' }).click();
+    await p.locator('.ficha').getByLabel('Mi nota').selectOption('9');
+    let e = Object.values(await lista(p))[0];
+    ok('guarda progreso y nota', e?.progreso === 2 && e.nota === 9 && e.estado === 'viendo');
+    const [d] = await Promise.all([p.waitForEvent('download'), p.locator('.ficha').getByRole('button', { name: 'Agregar a mi calendario' }).click()]);
+    const ics = await readFile(await d.path(), 'utf8');
+    ok('calendario .ics', /BEGIN:VEVENT[\s\S]*DTSTART:\d{8}T\d{6}Z[\s\S]*END:VCALENDAR/.test(ics), d.suggestedFilename());
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(200);
+    ok('Escape cierra y vuelve', (await p.evaluate(() => location.hash)) === '#/anime' && !(await p.locator('.ficha').evaluate((x) => x.open)));
+    await p.getByRole('link', { name: /Mi lista/ }).click();
+    ok('aparece en Mi lista', (await p.locator('.milista li').count()) === 1, await p.locator('.milista .nuevos').innerText().catch(() => 'sin pendientes'));
+    await p.locator('.milista').getByRole('button', { name: /Sumar un episodio/ }).click();
+    e = Object.values(await lista(p))[0];
+    ok('+1 desde la lista', e.progreso === 3);
+    await p.reload();
+    await p.waitForSelector('.milista');
+    ok('sobrevive a recargar', Object.values(await lista(p))[0].progreso === 3);
+    await p.getByRole('button', { name: 'Mi tier list' }).click();
+    ok('mi tier list', (await p.locator('.tier.tS .poster').count()) === 1);
+  },
+  async importar() {
+    const p = await abrir('#/anime/lista');
+    await p.getByRole('button', { name: 'Cuentas' }).click();
+    const probar = async (id, u) => {
+      await p.fill(`#${id}`, u);
+      await p.locator(`form:has(#${id}) button`).click();
+      const r = p.locator(`form:has(#${id}) [role=status]`);
+      await r.waitFor({ timeout: 45000 });
+      return r.innerText();
+    };
+    ok('AniList inexistente', /no tiene un usuario/.test(await probar('u-anilist', 'zzz-no-existe-9981')));
+    const usuario = await p.evaluate(async () => {
+      const r = await fetch('https://graphql.anilist.co', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: '{Page(perPage:1){reviews(sort:RATING_DESC,mediaType:ANIME){user{name}}}}' }) });
+      return (await r.json()).data.Page.reviews[0].user.name;
+    });
+    const a = await probar('u-anilist', usuario);
+    ok('importa de AniList', Number(/^(\d+)/.exec(a)?.[1]) > 5, a);
+    const k = await probar('u-kitsu', 'vikhyat');
+    const [mas, igual, sin] = [/^(\d+)/, /y (\d+) actualizados/, /(\d+) no se encontraron/].map((x) => Number(x.exec(k)?.[1] ?? 0));
+    const total = await p.evaluate(async () => (await (await fetch('https://kitsu.io/api/edge/library-entries?filter[userId]=1&filter[kind]=anime&page[limit]=1')).json()).meta.count);
+    ok('importa de Kitsu', mas + igual + sin <= total && mas > 0 && igual > 0, `${k} (Kitsu dice ${total}; los demás ya estaban igual)`);
+    const m = await probar('u-mdl', process.env.USUARIO_MDL ?? 'Me_Tanvi222');
+    ok('importa de MyDramaList', Number(/^(\d+)/.exec(m)?.[1]) > 5, m);
+    const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Exportar para MyAnimeList' }).click()]);
+    const xml = await readFile(await d.path(), 'utf8');
+    const n = (xml.match(/<anime>/g) ?? []).length;
+    ok('exporta a MyAnimeList', n > 5, `${n} títulos`);
+    const q = await abrir('#/anime/lista');
+    await q.getByRole('button', { name: 'Cuentas' }).click();
+    const corto = xml.replace(/(<anime>[\s\S]*?<\/anime>\s*){1}/, (x) => x).split('<anime>');
+    const archivo = path.join(tmpdir(), 'lo-veo-prueba.xml');
+    await writeFile(archivo, `${corto.slice(0, 31).join('<anime>')}\n</myanimelist>`.replace(/<\/myanimelist>\s*<\/myanimelist>/, '</myanimelist>'));
+    await q.locator('input[accept=".xml,.gz"]').setInputFiles(archivo);
+    await q.locator('.mensaje p').waitFor({ timeout: 30000 });
+    ok('importa el XML de MyAnimeList', /^30 títulos agregados/.test(await q.locator('.mensaje p').innerText()), await q.locator('.mensaje p').innerText());
+  },
+  async vistas() {
+    for (const cat of ['anime', 'drama']) {
+      const p = await abrir(`#/${cat}`);
+      const letras = await p.locator('.tier h2').allInnerTexts();
+      const n = await p.locator('.poster').count();
+      ok(`${cat}: tiers`, n > 40, `${letras.join(' ')} / ${n} pósters`);
+      await p.getByRole('link', { name: 'Tabla' }).click();
+      await p.locator('.tabla tbody tr').first().waitFor();
+      await p.getByRole('button', { name: 'Próximo episodio' }).click();
+      ok(`${cat}: tabla por próximo episodio`, /Ep|Estreno/.test(await p.locator('.tabla tbody tr .c-prox').first().innerText()), (await p.locator('.tabla tbody tr').first().innerText()).replace(/\s+/g, ' '));
+      await p.getByRole('link', { name: 'Calendario' }).click();
+      await p.locator('.calendario li').first().waitFor();
+      ok(`${cat}: calendario`, (await p.locator('.calendario section').count()) >= 5, (await p.locator('.calendario h2').allInnerTexts()).join(' | '));
+      await p.fill('.buscador input', cat === 'anime' ? 'cowboy bebop' : 'hidden love');
+      await p.locator('.resultados a').first().waitFor({ timeout: 15000 });
+      await p.waitForTimeout(3500);
+      ok(`${cat}: buscador`, true, (await p.locator('.resultados b').allInnerTexts()).join(' | '));
+      await p.locator('.resultados a').first().click();
+      await p.locator('.ficha .sinopsis').waitFor({ timeout: 20000 });
+      ok(`${cat}: ficha con sinopsis`, true, (await p.locator('.ficha .veredicto').innerText()).replace(/\s+/g, ' '));
+    }
+  },
+  // Lo que sigue usa respuestas simuladas: votos que cambian, un episodio que sale y una cuenta de AniList conectada.
+  async vivo() {
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 } });
+    const p = await ctx.newPage();
+    let id;
+    await p.route('https://graphql.anilist.co/', async (r) => {
+      const res = await r.fetch();
+      const j = await res.json();
+      for (const m of j.data?.Page?.media ?? []) {
+        if (m.averageScore >= 80 || m.averageScore < 76 || id) continue;
+        id = m.id;
+        m.averageScore = 97;
+        m.stats.scoreDistribution.at(-1).amount += 5000;
+      }
+      await r.fulfill({ response: res, json: j });
+    });
+    await p.goto(BASE + '#/anime');
+    await p.waitForSelector('.tier .poster:not(.hueso)');
+    const tierDe = () => p.evaluate((i) => document.querySelector(`[data-clave="a:${i}"]`)?.closest('.tier').className, id);
+    await p.locator('.vivo strong').waitFor({ timeout: 25000 });
+    ok('muestra los votos nuevos', /\+5,000 votos/.test(await p.locator('.vivo').innerText()), await p.locator('.vivo').innerText());
+    ok('el título sube de tier solo', /tS|tA/.test((await tierDe()) ?? ''), `${id}: ${await tierDe()}`);
+  },
+  async avisos() {
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 } });
+    const p = await ctx.newPage();
+    await p.route('https://graphql.anilist.co/', (r) => r.abort());
+    await p.route('**/data/anime.json*', async (r) => {
+      const res = await r.fetch();
+      const j = await res.json();
+      Object.assign(j.titulos.find((t) => t.id === 21), { prox: { ep: 1181, at: Math.floor(Date.now() / 1000) + 8 } });
+      await r.fulfill({ response: res, json: j });
+    });
+    await p.addInitScript(() => localStorage.setItem('lo-veo:lista', JSON.stringify({ 'a:21': { clave: 'a:21', estado: 'viendo', progreso: 1180, nota: 0, cambio: 1, t: 'ONE PIECE', img: '', eps: null } })));
+    await p.goto(BASE + '#/anime/lista');
+    await p.locator('.mensaje p').waitFor({ timeout: 50000 });
+    ok('avisa al salir un episodio', /ONE PIECE: ya salió el episodio 1181/.test(await p.locator('.mensaje p').innerText()), await p.locator('.mensaje p').innerText());
+    ok('dice cuando la fuente no responde', /Sin respuesta/.test(await p.locator('.vivo').innerText()));
+  },
+  async conectar() {
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 } });
+    const p = await ctx.newPage();
+    const enviados = [];
+    await p.route('https://graphql.anilist.co/', async (r) => {
+      const b = r.request().postDataJSON();
+      const auth = r.request().headers().authorization;
+      if (b.query.includes('Viewer')) return r.fulfill({ json: { data: { Viewer: { name: 'prueba' } } } });
+      if (b.query.includes('MediaListCollection')) return r.fulfill({ json: { data: { MediaListCollection: { lists: [{ entries: [{ status: 'CURRENT', progress: 5, score: 0, updatedAt: 1, media: { id: 21, idMal: 21, episodes: null, title: { english: 'ONE PIECE' }, coverImage: { large: '' } } }] }] } } } });
+      if (b.query.startsWith('mutation')) {
+        enviados.push({ ...b.variables, auth });
+        return r.fulfill({ json: { data: { SaveMediaListEntry: { id: 1 } } } });
+      }
+      return r.continue();
+    });
+    await p.goto(`${BASE}#access_token=llave-de-prueba&token_type=Bearer&expires_in=3600`);
+    await p.waitForSelector('.milista li', { timeout: 15000 });
+    ok('vuelve de AniList con la lista', (await p.evaluate(() => location.hash)) === '#/anime/lista');
+    const mas = p.locator('.milista').getByRole('button', { name: /Sumar un episodio/ });
+    await mas.click();
+    await mas.click();
+    await p.waitForTimeout(2000);
+    ok('envía un solo cambio a AniList', enviados.length === 1 && enviados[0].p === 7 && enviados[0].s === 'CURRENT' && enviados[0].auth === 'Bearer llave-de-prueba', JSON.stringify(enviados));
+  },
+};
+const cual = process.argv[2];
+for (const [n, f] of Object.entries(pruebas)) {
+  if (cual && n !== cual) continue;
+  await f().catch((e) => ok(n, false, e.message.split('\n').slice(0, 3).join(' ')));
+}
+await nav.close();
+console.log(mal ? `${mal} pruebas fallaron` : 'todo bien');
+process.exit(mal ? 1 : 0);

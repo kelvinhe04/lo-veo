@@ -1,0 +1,65 @@
+name: Recolectar y publicar
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Cada media hora, fuera de los minutos en punto porque ahí GitHub atrasa las tareas.
+    - cron: '12,42 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # La rama "datos" guarda la última recolección y el historial de notas.
+      - name: Traer los datos anteriores
+        run: |
+          mkdir -p public/data
+          if git fetch --depth 1 origin datos; then
+            git --work-tree=public/data checkout FETCH_HEAD -- .
+            git reset --quiet
+          fi
+
+      - name: Recolectar
+        run: node tools/recolectar.mjs
+        # Si una fuente falla se publica igual, con lo último que se tenía.
+        continue-on-error: true
+
+      # Un solo commit que se reemplaza en cada pasada, para que el repositorio no crezca.
+      - name: Guardar los datos
+        run: |
+          cd "$(mktemp -d)"
+          git init --quiet -b datos
+          cp "$GITHUB_WORKSPACE"/public/data/*.json .
+          git add .
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "Datos del $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git push --quiet --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" datos
+
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: pages
+        uses: actions/deploy-pages@v4

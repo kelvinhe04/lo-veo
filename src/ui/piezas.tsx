@@ -1,0 +1,118 @@
+import type { ComponentChildren } from 'preact';
+import { recientes, ultimaLectura, sinConexion, cambios } from '../datos';
+import { claveDe, enlaceTitulo, minuto, segundo } from '../estado';
+import { lista, sinVer } from '../lista';
+import { nota } from '../puntaje';
+import { cuenta, dec, diaCorto, falta } from '../texto';
+import type { Titulo } from '../tipos';
+
+export function Icono({ n }: { n: 'buscar' | 'cerrar' | 'listo' | 'mas' | 'menos' | 'sol' | 'luna' | 'auto' | 'campana' | 'calendario' | 'fuera' }) {
+  const d = {
+    buscar: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.5 15.5 21 21',
+    cerrar: 'M5 5l14 14M19 5 5 19',
+    listo: 'M4 12.5 9.5 18 20 6.5',
+    mas: 'M12 5v14M5 12h14',
+    menos: 'M5 12h14',
+    sol: 'M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9ZM12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M5 5l1.7 1.7M17.3 17.3 19 19M19 5l-1.7 1.7M6.7 17.3 5 19',
+    luna: 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z',
+    auto: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 3v18M12 7l6 2M12 12h8.5M12 17l5.5 1',
+    campana: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15ZM10 21h4',
+    calendario: 'M4 6h16v14H4ZM4 10.5h16M8 3v4M16 3v4',
+    fuera: 'M9 5H5v14h14v-4M13 4h7v7M20 4l-9 9',
+  }[n];
+  return (
+    <svg class="icono" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** La franja del póster: lo primero que se quiere saber es si está completo o cuándo sale lo que sigue. */
+export function Franja({ t }: { t: Titulo }) {
+  const s = minuto.value;
+  if (t.est === 'completo')
+    return (
+      <span class="franja completo">
+        <Icono n="listo" />
+        Completo
+      </span>
+    );
+  if (t.est === 'cancelado') return <span class="franja otro">Cancelado</span>;
+  if (t.est === 'pausa') return <span class="franja otro">En pausa</span>;
+  if (t.prox && t.prox.at > s) {
+    return (
+      <span class={`franja ${t.est}`}>
+        {t.est === 'proximo' && t.prox.ep === 1 ? 'Estreno' : `Ep ${t.prox.hasta ? `${t.prox.ep}-${t.prox.hasta}` : t.prox.ep}`} en {falta(t.prox.at, s)}
+      </span>
+    );
+  }
+  if (t.est === 'proximo') {
+    // "2026" a secas, cuando el año ya se acaba, no dice nada útil.
+    const vago = !t.ini || (t.ini.length === 4 && t.ini === new Date((s + 60 * 86400) * 1000 - 365 * 864e5).toISOString().slice(0, 4));
+    return <span class="franja proximo">{vago ? 'Sin fecha' : t.ini!.length > 4 ? `Sale ${mesCorto(t.ini!)}` : `Sale en ${t.ini}`}</span>;
+  }
+  return <span class="franja emision">En emisión</span>;
+}
+function mesCorto(f: string): string {
+  const [a, m, d] = f.split('-').map(Number);
+  if (d) return diaCorto(Date.UTC(a, m - 1, d, 12) / 1000);
+  return new Intl.DateTimeFormat('es-419', { month: 'short', year: 'numeric' }).format(new Date(a, m - 1, 1));
+}
+
+export function Nota({ t }: { t: Titulo }) {
+  const n = nota(t);
+  return n === null ? <span class="nota sin">Sin nota</span> : <span class="nota">{dec(n)}</span>;
+}
+
+export function Poster({ t, ancho = 150 }: { t: Titulo; ancho?: number }) {
+  const clave = claveDe(t);
+  const e = lista.value[clave];
+  const nuevos = e ? sinVer(e, t) : 0;
+  const total = t.eps ?? t.emi;
+  return (
+    <a class={`poster${recientes.value.has(clave) ? ' cambio' : ''}`} href={enlaceTitulo(t)} data-clave={clave}>
+      <span class="marco">
+        <img src={t.img} alt="" loading="lazy" width={ancho} height={Math.round(ancho * 1.42)} />
+        {nuevos > 0 && <span class="pendientes" title={cuenta(nuevos, 'episodio sin ver', 'episodios sin ver')}>{nuevos}</span>}
+        <Franja t={t} />
+        {e && total ? <span class="avance" style={{ width: `${Math.min(100, (e.progreso / total) * 100)}%` }} /> : null}
+      </span>
+      <span class="titulo">{t.t}</span>
+      <span class="datos">
+        <Nota t={t} />
+        {t.fmt === 'Película' ? <span>Película</span> : (t.eps ?? t.emi) ? <span>{cuenta((t.eps ?? t.emi)!, 'ep', 'eps')}</span> : null}
+      </span>
+    </a>
+  );
+}
+
+/** Dice en palabras cuándo se leyó por última vez y qué se movió. */
+export function EnVivo() {
+  const c = cambios.value[0];
+  const hace = ultimaLectura.value ? Math.max(0, segundo.value - Math.floor(ultimaLectura.value / 1000)) : null;
+  if (sinConexion.value) return <p class="vivo cortado">Sin respuesta de la fuente. Reintento en un momento.</p>;
+  return (
+    <p class="vivo" aria-live="off">
+      <span class="punto" key={ultimaLectura.value} />
+      {c ? (
+        <>
+          <strong>{c.t}</strong> {c.votos > 0 ? '+' : '−'}
+          {cuenta(Math.abs(c.votos), 'voto', 'votos')}
+        </>
+      ) : hace === null ? (
+        'Conectando con los votos en vivo'
+      ) : (
+        `Votos leídos hace ${hace < 60 ? `${hace} s` : `${Math.floor(hace / 60)} min`}`
+      )}
+    </p>
+  );
+}
+
+export function Vacio({ titulo, children }: { titulo: string; children?: ComponentChildren }) {
+  return (
+    <div class="vacio">
+      <h2>{titulo}</h2>
+      {children}
+    </div>
+  );
+}
