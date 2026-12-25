@@ -113,12 +113,13 @@ function SalePronto() {
 
 function ComoSeCalcula() {
   const anime = ruta.value.cat === 'anime';
+  const hayMal = anime && deCategoria.value.some((t) => t.src.mal);
   return (
     <details class="calculo">
       <summary>Cómo se calcula la nota</summary>
       {anime ? (
         <p>
-          Se combinan las calificaciones de AniList, Kitsu y MyAnimeList. Cada página pesa según cuántos votos tiene, y un título con pocos votos se
+          {hayMal ? 'Se combinan las calificaciones de AniList, Kitsu y MyAnimeList.' : 'Se combinan las calificaciones de AniList y Kitsu. MyAnimeList se suma en cuanto vuelva a responder el servicio que la lee.'} Cada página pesa según cuántos votos tiene, y un título con pocos votos se
           acerca al promedio general hasta que junte más. Hacen falta 60 votos para entrar en la lista.
         </p>
       ) : (
