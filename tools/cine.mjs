@@ -10,7 +10,7 @@
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { PARTES } from '../src/comun.js';
-import { AHORA, DIA, HORA, enParalelo, espera, guardar, json, leer, limpio, log } from './util.mjs';
+import { AHORA, DIA, HORA, UA, enParalelo, espera, guardar, json, leer, limpio, log } from './util.mjs';
 
 export const PAISES = ['PA', 'MX', 'CO', 'AR', 'CL', 'PE', 'EC', 'CR', 'ES', 'US'];
 const ANIO = new Date().getUTCFullYear();
@@ -38,20 +38,29 @@ const CONSULTA = `query($f:TitleFilter,$n:Int!,$o:Int,$c:Country!){popularTitles
 
 /** JustWatch rechaza consultas muy grandes: con todos estos países caben unos 80 títulos. */
 const PAGINA = 80;
+/** Desde GitHub frena a quien pide mucho de golpe: todas las consultas pasan por esta fila, una por segundo. */
+let turno = 0;
+async function enFila() {
+  turno = Math.max(turno + 1000, Date.now());
+  await espera(turno - Date.now());
+}
 async function justwatch(filtro, desde = 0, pais = 'US') {
-  let r;
-  // A ratos contesta con un error interno en vez de los datos; al segundo intento suele salir.
   for (let i = 1; ; i++) {
-    r = await json('https://apis.justwatch.com/graphql', {
+    await enFila();
+    const f = await fetch('https://apis.justwatch.com/graphql', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...UA, 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: CONSULTA, variables: { f: filtro, n: PAGINA, o: desde, c: pais } }),
-    });
-    if (!r?.errors) break;
-    if (i === 4) throw new Error(`JustWatch: ${r.errors[0].message.slice(0, 120)}`);
-    await espera(2500 * i);
+      signal: AbortSignal.timeout(40000),
+    }).catch((e) => ({ status: e.message }));
+    const r = f.ok ? await f.json().catch(() => null) : null;
+    if (r?.data?.popularTitles) return r.data.popularTitles.edges.map((e) => e.node);
+    const que = r?.errors?.[0].message.slice(0, 120) ?? `HTTP ${f.status}`;
+    if (i === 5) throw new Error(`JustWatch: ${que}`);
+    // Si pide bajar el ritmo, espera toda la fila. Los errores internos suelen salir al segundo intento.
+    if (f.status === 429) turno = Math.max(turno, Date.now() + Math.min(60, Number(f.headers.get('retry-after')) || 20) * 1000);
+    else await espera(2000 * i);
   }
-  return r.data.popularTitles.edges.map((e) => e.node);
 }
 
 function sinRastreo(u) {
