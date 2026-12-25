@@ -42,6 +42,7 @@ jobs:
 
       - name: Recolectar
         run: node tools/recolectar.mjs
+        timeout-minutes: 16
         # Si una fuente falla se publica igual, con lo último que se tenía.
         continue-on-error: true
 

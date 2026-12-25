@@ -416,12 +416,17 @@ export async function recolectarCine() {
     ...series.filter((t) => t.revTv && t.tvm && ((t.est === 'emision' && edad(t) > 6 * HORA) || (t.prox && t.prox.at < AHORA))),
     ...series.filter((t) => t.revTv && t.tvm && t.est !== 'emision' && edad(t) > (t.sigue ? 2 : 20) * 86400).slice(0, 60),
   ].slice(0, 900);
+  // Con tope de tiempo: lo que falte sigue en la próxima pasada, y mientras tanto la página ya se publica.
+  const limite = Date.now() + 5 * 60000;
+  let hechas = 0;
   const fallos = await enParalelo(cola, 4, async (t) => {
+    if (Date.now() > limite) return;
     await mirarTvmaze(t);
+    hechas++;
     await espera(1500);
   });
   for (const t of series) estadoSerie(t);
-  log(`series: ${cola.length} revisadas en TVmaze, ${fallos} fallos, ${series.filter((t) => t.est === 'emision').length} en emisión`);
+  log(`series: ${hechas} de ${cola.length} revisadas en TVmaze, ${fallos} fallos, ${series.filter((t) => t.est === 'emision').length} en emisión`);
   await guardar('series.json', { gen: AHORA, dia: ps.dia, titulos: series });
   return { peliculas, series };
 }
