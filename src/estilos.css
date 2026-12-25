@@ -270,6 +270,8 @@ option { background: var(--papel); color: var(--tinta); }
 .vacio { display: grid; justify-items: start; gap: 12px; padding: 56px var(--borde) 80px; max-width: 70ch; }
 .vacio h2 { font-size: 1.75rem; }
 
+.seguir { padding: 0 var(--borde) 40px; }
+
 /* ------------------------------------------------------------ ficha y cuentas */
 
 dialog { max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: var(--tinta); background: var(--papel); }

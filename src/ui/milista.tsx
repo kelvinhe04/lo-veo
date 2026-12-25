@@ -18,9 +18,20 @@ export const deEntrada = (e: Entrada): Titulo =>
 export function MiLista() {
   const cat = ruta.value.cat;
   const modo = useSignal<EstadoLista | 'notas'>('viendo');
+  const cuantos = useSignal(60);
   const mias = Object.values(lista.value).filter((e) => e.clave[0] === (cat === 'anime' ? 'a' : 'd'));
+  const elegir = (x: EstadoLista | 'notas') => {
+    modo.value = x;
+    cuantos.value = 60;
+  };
   const de = (x: EstadoLista) => mias.filter((e) => e.estado === x);
-  const visibles = mias.filter((e) => (modo.value === 'notas' ? e.nota > 0 : e.estado === modo.value));
+  const enModo = mias
+    .filter((e) => (modo.value === 'notas' ? e.nota > 0 : e.estado === modo.value))
+    .sort((a, b) =>
+      modo.value === 'notas' ? b.nota - a.nota : sinVer(b, titulos.value.get(b.clave)) - sinVer(a, titulos.value.get(a.clave)) || b.cambio - a.cambio,
+    );
+  // Una lista importada puede traer miles de títulos: se dibujan por partes.
+  const visibles = enModo.slice(0, cuantos.value);
   const claves = visibles.map((e) => e.clave);
   useEffect(() => {
     mostrar(claves);
@@ -45,11 +56,11 @@ export function MiLista() {
       <div class="filtros">
         <div class="segmentos" role="group" aria-label="Mi lista">
           {(Object.keys(ESTADOS) as EstadoLista[]).map((x) => (
-            <button key={x} aria-pressed={modo.value === x} onClick={() => (modo.value = x)}>
+            <button key={x} aria-pressed={modo.value === x} onClick={() => elegir(x)}>
               {ESTADOS[x]} <span class="cuenta">{de(x).length}</span>
             </button>
           ))}
-          <button aria-pressed={modo.value === 'notas'} onClick={() => (modo.value = 'notas')}>Mi tier list</button>
+          <button aria-pressed={modo.value === 'notas'} onClick={() => elegir('notas')}>Mi tier list</button>
         </div>
         {permiso.value === 'default' && (
           <button class="boton suave" onClick={pedirPermiso}>
@@ -66,10 +77,13 @@ export function MiLista() {
         <MisTiers l={visibles} />
       ) : (
         <ul class="milista">
-          {visibles
-            .sort((a, b) => sinVer(b, titulos.value.get(b.clave)) - sinVer(a, titulos.value.get(a.clave)) || b.cambio - a.cambio)
-            .map((e) => <Fila key={e.clave} e={e} />)}
+          {visibles.map((e) => <Fila key={e.clave} e={e} />)}
         </ul>
+      )}
+      {enModo.length > visibles.length && (
+        <p class="seguir">
+          <button class="boton suave" onClick={() => (cuantos.value += 120)}>Ver más ({enModo.length - visibles.length})</button>
+        </p>
       )}
     </>
   );
