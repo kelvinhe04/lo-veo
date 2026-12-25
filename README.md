@@ -8,6 +8,7 @@ Tier lists de anime, C-dramas, películas y series con los votos de la gente, pa
 
 - **Cuatro categorías separadas**: anime, C-drama, películas y series, cada una con su tier list, tabla, calendario y lista personal.
 - **Votos al día.** En anime y C-drama se vuelven a leer mientras la página está abierta, y un título cambia de tier cuando su nota cruza el corte. En películas y series cambian una vez al día, que es cuando IMDb publica los suyos.
+- **Tráiler en la portada.** La sugerencia trae su tráiler corriendo sin sonido, con botones para pausarlo y ponerle sonido. Va al lado del título porque YouTube no permite tapar su reproductor, y se detiene cuando no está a la vista.
 - **Ver gratis.** Episodios de canales oficiales de YouTube y clásicos de Internet Archive se reproducen dentro de la página. Lo que está gratis en otros servicios (Pluto TV, Plex, ViX, Viki…) lleva enlace directo al título, según el país. Solo entran fuentes con permiso para pasar cada título.
 - **Completo o en emisión.** Cada póster dice si ya terminó o cuánto falta para el próximo episodio. La ficha añade cada cuánto sale y cuándo terminaría.
 - **Avisos.** Notificaciones con la página abierta y archivo `.ics` para que tu calendario te avise aunque esté cerrada.
@@ -27,6 +28,7 @@ La barra de desplazamiento es un mapa de la tier list, y el puntero lleva al lad
 | Bangumi y TVmaze | Segunda opinión de C-dramas; episodios de series | API oficial, una vez al día o menos |
 | IMDb | Notas y votos de películas y series | [Archivos públicos](https://developer.imdb.com/non-commercial-datasets/) para uso personal y no comercial, una vez al día |
 | JustWatch | Catálogo, imágenes, TMDB, Rotten Tomatoes y dónde se ve cada título en diez países | La API de su propia página, que no está documentada, una vez al día |
+| Cinemeta y YouTube | Tráilers de la portada, comprobando que se puedan ver fuera de YouTube | API pública y página de inserción, una vez al mes por título |
 | Wikidata e Internet Archive | Películas de dominio público en Estados Unidos | API oficial, una vez al día |
 | Cinemeta | Tráilers, dirección y títulos que no están en la lista | Al abrir una ficha |
 

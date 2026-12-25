@@ -10,6 +10,7 @@
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { PARTES } from '../src/comun.js';
+import { recolectarTrailers } from './trailers.mjs';
 import { AHORA, DIA, HORA, UA, enParalelo, espera, guardar, json, leer, limpio, log } from './util.mjs';
 
 export const PAISES = ['PA', 'MX', 'CO', 'AR', 'CL', 'PE', 'EC', 'CR', 'ES', 'US'];
@@ -309,6 +310,7 @@ async function ofertasDe(k, titulos, filtro, paginas) {
       if (!t || r.has(t.id)) continue;
       r.set(t.id, ofertas(n));
       t.fondo ??= imagen(c.backdrops?.[0]?.backdropUrl, 's1440');
+      t.imdb ??= c.externalIds?.imdbId;
     }
   });
   return r;
@@ -341,7 +343,7 @@ export async function recolectarCine() {
   let peliculas = pp.titulos;
   let series = ps.titulos;
 
-  if (pp.dia !== DIA || ps.dia !== DIA) {
+  if (pp.dia !== DIA || ps.dia !== DIA || !(await leer('trailers.json', null))) {
     const [cp, cs, votos, libres] = await Promise.all([
       catalogo('p'),
       catalogo('s'),
@@ -387,6 +389,7 @@ export async function recolectarCine() {
     const extra = {};
     for (const t of [...anime.titulos, ...drama.titulos]) if (t.fondo?.includes('justwatch')) extra[`${t.k}:${t.id}`] = t.fondo;
     await guardar('fondos.json', extra);
+    await recolectarTrailers([...anime.titulos, ...drama.titulos, ...peliculas, ...series]).catch((e) => log('  fallo:', e.message));
 
     const youtube = JSON.parse(await readFile(new URL('../datos/youtube.json', import.meta.url), 'utf8'));
     const aqui = Object.fromEntries(Object.entries(youtube).map(([k, l]) => [k, l.map(({ t, ...x }) => x)]));

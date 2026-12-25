@@ -6,7 +6,7 @@ import { nota, tier } from '../puntaje';
 import { cuenta, dec, diaCorto, epCorto, falta, minutos } from '../texto';
 import type { Titulo } from '../tipos';
 
-export function Icono({ n }: { n: 'buscar' | 'cerrar' | 'listo' | 'mas' | 'menos' | 'sol' | 'luna' | 'auto' | 'campana' | 'calendario' | 'fuera' | 'ver' | 'otra' }) {
+export function Icono({ n }: { n: 'buscar' | 'cerrar' | 'listo' | 'mas' | 'menos' | 'sol' | 'luna' | 'auto' | 'campana' | 'calendario' | 'fuera' | 'ver' | 'otra' | 'pausa' | 'sonido' | 'mudo' }) {
   const d = {
     buscar: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.5 15.5 21 21',
     cerrar: 'M5 5l14 14M19 5 5 19',
@@ -20,6 +20,9 @@ export function Icono({ n }: { n: 'buscar' | 'cerrar' | 'listo' | 'mas' | 'menos
     calendario: 'M4 6h16v14H4ZM4 10.5h16M8 3v4M16 3v4',
     fuera: 'M9 5H5v14h14v-4M13 4h7v7M20 4l-9 9',
     ver: 'M7 4.5 19.5 12 7 19.500Z',
+    pausa: 'M8 5v14M16 5v14',
+    sonido: 'M4 9.500h3.500L12 5.500v13l-4.500-4H4ZM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11',
+    mudo: 'M4 9.500h3.500L12 5.500v13l-4.500-4H4ZM16 9.500l5 5M21 9.500l-5 5',
     otra: 'M4 7h3.500l9 10H20M4 17h3.500l2.500-2.800M13.500 9.800 16.500 7H20M17.500 4.500 20 7l-2.500 2.500M17.500 14.500 20 17l-2.500 2.500',
   }[n];
   return (

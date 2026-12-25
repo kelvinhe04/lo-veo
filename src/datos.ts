@@ -75,10 +75,15 @@ export const agregar = (l: Titulo[]) => aplicar(l, false);
 
 const sello = () => Math.floor(Date.now() / 300000);
 let fondos: Promise<Record<string, string>> | undefined;
+let trailers: Promise<{ t: Record<string, [string | null, number]> }> | undefined;
+/** Tráiler de cada título de la portada, ya comprobado: corre dentro de otra página. */
+export const trailerDe = signal<Record<string, [string | null, number]>>({});
 async function cargarArchivo(cat: Categoria): Promise<void> {
   // Las imágenes anchas de los dramas (y del anime que no tiene) llegan aparte.
   const anchas = cat === 'anime' || cat === 'drama' ? await (fondos ??= pedir('./data/fondos.json').catch(() => ({}))) : {};
-  const d = await pedir(`./data/${cat}.json?v=${sello()}`, {}, 40000);
+  trailers ??= pedir(`./data/trailers.json?v=${sello()}`).catch(() => ({ t: {} }));
+  const [d, conTrailer] = await Promise.all([pedir(`./data/${cat}.json?v=${sello()}`, {}, 40000), trailers]);
+  if (trailerDe.peek() !== conTrailer.t) trailerDe.value = conTrailer.t;
   if (d.gen <= generado.value[cat]) return;
   for (const t of d.titulos) t.fondo ??= anchas[claveDe(t)];
   aplicar(d.titulos, generado.value[cat] > 0);

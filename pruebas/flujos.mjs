@@ -115,6 +115,71 @@ const pruebas = {
     }));
   },
   // Los videos se reproducen de verdad: se espera a que avance el reloj del reproductor.
+  async portada() {
+    // Lo que pasa de verdad dentro del reproductor de YouTube, no lo que dicen los botones.
+    const estado = async (p) => {
+      const f = p.frames().find((x) => /youtube/.test(x.url()));
+      return (await f?.evaluate(() => { const v = document.querySelector('video'); return v && { seg: v.currentTime, corre: !v.paused, mudo: v.muted, id: location.href }; }).catch(() => null)) ?? { seg: 0, corre: false, mudo: true, id: '' };
+    };
+    const hasta = async (p, f, ms = 20000) => {
+      for (const fin = Date.now() + ms; Date.now() < fin; await p.waitForTimeout(300)) if (f(await estado(p))) return true;
+      return false;
+    };
+    await Promise.all(['anime', 'drama', 'peliculas', 'series'].map(async (cat) => {
+      const p = await abrir(`#/${cat}`);
+      const corre = await hasta(p, (e) => e.corre && e.mudo && e.seg > 0.5);
+      ok(`${cat}: el tráiler arranca solo y sin sonido`, corre, `${await p.locator('.pregunta h2').innerText()} ${(await estado(p)).id.slice(0, 70)}`);
+      const tapado = await p.evaluate(() => {
+        const r = document.querySelector('.tela iframe').getBoundingClientRect();
+        const mal = [];
+        for (let i = 1; i < 20; i++) for (let j = 1; j < 12; j++) {
+          const e = document.elementFromPoint(r.left + (r.width * i) / 20, r.top + (r.height * j) / 12);
+          if (e?.tagName !== 'IFRAME') mal.push(e?.className ?? 'nada');
+        }
+        return [...new Set(mal)].join();
+      });
+      ok(`${cat}: nada tapa el reproductor`, !tapado, tapado);
+    }));
+    const p = await abrir('#/anime');
+    await hasta(p, (e) => e.corre && e.seg > 0.5);
+    await p.getByRole('button', { name: 'Poner sonido' }).click();
+    ok('pone el sonido', await hasta(p, (e) => e.corre && !e.mudo, 6000));
+    const primero = (await estado(p)).id;
+    await p.getByRole('button', { name: 'Otra sugerencia' }).click();
+    ok('otra sugerencia cambia el tráiler y sigue con sonido', await hasta(p, (e) => e.id !== primero && e.corre && !e.mudo && e.seg > 0.5));
+    await p.locator('.pregunta').getByRole('link', { name: 'Abrir la ficha' }).click();
+    ok('se pausa detrás de una ficha', await hasta(p, (e) => !e.corre, 6000));
+    await p.keyboard.press('Escape');
+    ok('sigue al cerrarla', await hasta(p, (e) => e.corre, 8000));
+    await p.evaluate(() => scrollTo(0, 2500));
+    ok('se pausa al bajar', await hasta(p, (e) => !e.corre, 6000));
+    await p.evaluate(() => scrollTo(0, 0));
+    await hasta(p, (e) => e.corre, 8000);
+    await p.getByRole('button', { name: 'Pausar' }).click();
+    ok('el botón lo pausa', await hasta(p, (e) => !e.corre, 6000));
+    await p.reload();
+    await p.waitForSelector('.tela');
+    await p.waitForTimeout(3000);
+    ok('recuerda que lo pausaron', (await p.locator('.tela iframe').count()) === 0);
+    await p.getByRole('button', { name: 'Reproducir tráiler' }).click();
+    ok('vuelve a correr al pedirlo', await hasta(p, (e) => e.corre));
+
+    // Sin tráiler que sirva, la portada se queda con la imagen de siempre.
+    const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 } });
+    const q = await ctx.newPage();
+    await q.route('**/data/trailers.json*', (r) => r.fulfill({ json: { t: {} } }));
+    await q.route('**/data/anime.json*', async (r) => { const d = await (await r.fetch()).json(); for (const t of d.titulos) t.tra = 'aaaaaaaaaaa'; await r.fulfill({ json: d }); });
+    await q.route('**/data/aqui.json*', (r) => r.fulfill({ json: {} }));
+    await q.goto(`${BASE}#/anime`);
+    await q.waitForSelector('.cartel.con-video');
+    ok('un tráiler roto deja la imagen', await q.waitForSelector('.cartel:not(.con-video) .telon', { timeout: 15000 }).then(() => true, () => false));
+    const calma = await nav.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    const c = await calma.newPage();
+    await c.goto(`${BASE}#/anime`);
+    await c.waitForSelector('.tela');
+    await c.waitForTimeout(2500);
+    ok('no arranca solo si se pidió menos movimiento', (await c.locator('.tela iframe').count()) === 0);
+  },
   async gratis() {
     const leer = async (n) => (await fetch(`${BASE}data/${n}.json`)).json();
     const videos = await leer('aqui');
