@@ -1,16 +1,19 @@
 import { useSignal } from '@preact/signals';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { agregar, buscarFuera } from '../datos';
-import {
-  carga, claveDe, cuentasAbiertas, deCategoria, enlace, enlaceTitulo, generado, mensaje, minuto, ruta, tema, titulos, type Tema, type Vista,
-} from '../estado';
+import { CATEGORIAS, porId, porK } from '../categorias';
+import { carga, claveDe, cuentasAbiertas, enlace, enlaceTitulo, generado, mensaje, minuto, ruta, tema, titulos, type Tema, type Vista } from '../estado';
 import { lista, sinVer } from '../lista';
-import { nota } from '../puntaje';
-import { cuenta, dec, diaCorto, hora } from '../texto';
+import { nota, tier, votos } from '../puntaje';
+import { cambiarPuntero, punteroPropio } from '../puntero';
+import { COMO_ESTA, cuenta, dec, diaCorto, hora } from '../texto';
 import type { Categoria, Titulo } from '../tipos';
 import { Calendario } from './calendario';
+import { Cartel } from './cartel';
 import { Cuentas } from './cuentas';
 import { Ficha } from './ficha';
+import { Gratis } from './gratis';
 import { MiLista } from './milista';
 import { EnVivo, Icono, Vacio } from './piezas';
 import { Tabla } from './tabla';
@@ -21,7 +24,7 @@ export function App() {
   return (
     <>
       <Cabecera />
-      <Selector />
+      {vista === 'tiers' && <Cartel key={cat} />}
       <Pestanas />
       <main>
         {carga.value[cat] === 'cargando' ? (
@@ -35,6 +38,7 @@ export function App() {
           <>
             {(vista === 'tiers' || vista === 'tabla') && <Filtros />}
             {vista === 'tiers' && <Tiers key={cat} />}
+            {vista === 'gratis' && <Gratis key={cat} />}
             {vista === 'tabla' && <Tabla key={cat} />}
             {vista === 'calendario' && <Calendario key={cat} />}
             {vista === 'lista' && <MiLista key={cat} />}
@@ -50,11 +54,17 @@ export function App() {
 }
 
 function Cabecera() {
+  const { cat, vista } = ruta.value;
   const siguiente: Record<Tema, Tema> = { auto: 'oscuro', oscuro: 'claro', claro: 'auto' };
   const nombre: Record<Tema, string> = { auto: 'como el sistema', oscuro: 'oscuro', claro: 'claro' };
   return (
-    <header class="cabecera">
-      <h1><a href={enlace(ruta.value.cat)}>¿Lo veo?</a></h1>
+    <header class={`cabecera${vista === 'tiers' ? ' encima' : ''}`}>
+      <h1><a href={enlace(cat)}>¿Lo veo?</a></h1>
+      <nav class="categorias" aria-label="Categorías">
+        {CATEGORIAS.map((c) => (
+          <a key={c.id} href={enlace(c.id, vista)} aria-current={cat === c.id ? 'page' : undefined}>{c.nombre}</a>
+        ))}
+      </nav>
       <Buscador />
       <button class="boton suave" onClick={() => (cuentasAbiertas.value = true)}>Cuentas</button>
       <button class="redondo" aria-label={`Tema ${nombre[tema.value]}. Cambiar a ${nombre[siguiente[tema.value]]}`} title={`Tema ${nombre[tema.value]}`} onClick={() => (tema.value = siguiente[tema.value])}>
@@ -71,11 +81,14 @@ function Buscador() {
   const activo = useSignal(false);
   const caja = useRef<HTMLDivElement>(null);
   const { cat } = ruta.value;
+  const { k, fuente, buscar } = porId[cat];
   const texto = normal(q.value.trim());
-  const locales = texto.length < 2 ? [] : deCategoria.value
+  const empieza = (t: Titulo) => Number(normal(t.t).startsWith(texto) || normal(t.t2 ?? '').startsWith(texto));
+  const todos = texto.length < 2 ? [] : [...titulos.value.values()]
     .filter((t) => normal(t.t).includes(texto) || (t.t2 && normal(t.t2).includes(texto)))
-    .sort((a, b) => Number(normal(b.t).startsWith(texto)) - Number(normal(a.t).startsWith(texto)) || b.pop - a.pop)
-    .slice(0, 8);
+    .sort((a, b) => empieza(b) - empieza(a) || votos(b) - votos(a));
+  // Primero la categoría abierta; de las otras, solo unos pocos.
+  const locales = [...todos.filter((t) => t.k === k).slice(0, 7), ...todos.filter((t) => t.k !== k).slice(0, 5)];
   const ids = new Set(locales.map(claveDe));
   const otros = fuera.value.q === texto ? fuera.value.l.filter((t) => !ids.has(claveDe(t))) : [];
 
@@ -107,7 +120,7 @@ function Buscador() {
     <div class="buscador" ref={caja} onKeyDown={(e) => e.key === 'Escape' && (activo.value = false)}>
       <Icono n="buscar" />
       <input
-        type="search" aria-label={`Buscar ${cat === 'anime' ? 'anime' : 'C-drama'}`} placeholder={cat === 'anime' ? 'Buscar un anime' : 'Buscar un C-drama, también en chino'}
+        type="search" aria-label="Buscar un título" placeholder={buscar}
         value={q.value} onFocus={() => (activo.value = true)}
         onInput={(e) => { q.value = e.currentTarget.value; activo.value = true; }}
       />
@@ -122,50 +135,29 @@ function Buscador() {
                     <img src={t.img} alt="" width="34" height="48" />
                     <span>
                       <b>{t.t}</b>
-                      <span>{[t.ini?.slice(0, 4), { completo: 'completo', emision: 'en emisión', proximo: 'por estrenar', pausa: 'en pausa', cancelado: 'cancelado' }[t.est]].filter(Boolean).join(', ')}</span>
+                      <span>{[t.k === k ? null : porK[t.k].nombre, t.ini?.slice(0, 4), t.k === 'p' && t.est === 'completo' ? null : COMO_ESTA[t.est]].filter(Boolean).join(', ')}</span>
                     </span>
-                    {n !== null && <span class="nota">{dec(n)}</span>}
+                    {n !== null && <span class={`nota t${tier(t)}`}>{dec(n)}</span>}
                   </a>
                 </li>
               );
             })}
           </ul>
-          {fuera.value.q === texto && fuera.value.estado === 'buscando' && <p>Buscando también en {cat === 'anime' ? 'AniList' : 'MyDramaList'}</p>}
-          {fuera.value.q === texto && fuera.value.estado === 'error' && <p>{cat === 'anime' ? 'AniList' : 'MyDramaList'} no respondió. Estos son los títulos ya guardados.</p>}
-          {!locales.length && !otros.length && fuera.value.q === texto && fuera.value.estado === 'listo' && <p>Nada con ese nombre en {cat === 'anime' ? 'anime' : 'C-drama'}. Prueba con el título original.</p>}
+          {fuera.value.q === texto && fuera.value.estado === 'buscando' && <p>Buscando también en {fuente}</p>}
+          {fuera.value.q === texto && fuera.value.estado === 'error' && <p>{fuente} no respondió. Estos son los títulos ya guardados.</p>}
+          {!locales.length && !otros.length && fuera.value.q === texto && fuera.value.estado === 'listo' && <p>Nada con ese nombre. Prueba con el título original o cambia de categoría.</p>}
         </div>
       )}
     </div>
   );
 }
 
-function Selector() {
-  const { cat, vista } = ruta.value;
-  const total = (k: 'a' | 'd') => {
-    let n = 0;
-    for (const t of titulos.value.values()) if (t.k === k && t.est === 'emision') n++;
-    return n;
-  };
-  const uno = (c: Categoria, nombre: string, k: 'a' | 'd') => (
-    <a class={`mundo ${c}`} href={enlace(c, vista)} aria-current={cat === c ? 'page' : undefined}>
-      <span class="nombre">{nombre}</span>
-      <span class="aire">{total(k) ? `${cuenta(total(k), 'título', 'títulos')} en emisión` : ' '}</span>
-    </a>
-  );
-  return (
-    <nav class="selector" aria-label="Categoría">
-      {uno('anime', 'Anime', 'a')}
-      {uno('drama', 'C-drama', 'd')}
-    </nav>
-  );
-}
-
 function Pestanas() {
   const { cat, vista } = ruta.value;
   const pendientes = Object.values(lista.value)
-    .filter((e) => e.clave[0] === (cat === 'anime' ? 'a' : 'd'))
+    .filter((e) => e.clave[0] === porId[cat].k)
     .reduce((s, e) => s + sinVer(e, titulos.value.get(e.clave)), 0);
-  const P: [Vista, string][] = [['tiers', 'Tier list'], ['tabla', 'Tabla'], ['calendario', 'Calendario'], ['lista', 'Mi lista']];
+  const P: [Vista, string][] = [['tiers', 'Tier list'], ['gratis', 'Ver gratis'], ['tabla', 'Tabla'], ['calendario', 'Calendario'], ['lista', 'Mi lista']];
   return (
     <div class="pestanas">
       <nav aria-label="Vistas">
@@ -192,6 +184,17 @@ const Esqueleto = () => (
   </div>
 );
 
+const FUENTES: Record<Categoria, ComponentChildren> = {
+  anime: <>Notas de <a href="https://anilist.co">AniList</a>, <a href="https://kitsu.app">Kitsu</a> y <a href="https://myanimelist.net">MyAnimeList</a> (vía <a href="https://jikan.moe">Jikan</a>).</>,
+  drama: (
+    <>
+      Notas de <a href="https://mydramalist.com">MyDramaList</a> (vía <a href="https://github.com/tbdsux/kuryana">Kuryana</a>, un servicio no oficial),{' '}
+      <a href="https://bgm.tv">Bangumi</a> y <a href="https://www.tvmaze.com">TVmaze</a>.
+    </>
+  ),
+  peliculas: <>Información por cortesía de <a href="https://www.imdb.com">IMDb</a>, usada con permiso. Títulos e imágenes de JustWatch.</>,
+  series: <>Información por cortesía de <a href="https://www.imdb.com">IMDb</a>, usada con permiso. Horarios de <a href="https://www.tvmaze.com">TVmaze</a>.</>,
+};
 function Pie() {
   const { cat } = ruta.value;
   const g = generado.value[cat];
@@ -199,14 +202,17 @@ function Pie() {
   return (
     <footer class="pie">
       <p>
-        {cat === 'anime' ? (
-          <>Datos de <a href="https://anilist.co">AniList</a>, <a href="https://kitsu.app">Kitsu</a> y <a href="https://myanimelist.net">MyAnimeList</a> (vía <a href="https://jikan.moe">Jikan</a>).</>
-        ) : (
-          <>Datos de <a href="https://mydramalist.com">MyDramaList</a> (vía <a href="https://github.com/tbdsux/kuryana">Kuryana</a>, un servicio no oficial), <a href="https://bgm.tv">Bangumi</a> y <a href="https://www.tvmaze.com">TVmaze</a>.</>
-        )}{' '}
-        {g > 0 && `Última recolección completa: ${diaCorto(g)}, ${hora(g)}.`}
+        {FUENTES[cat]}{' '}
+        {g > 0 && `Última recolección completa: ${diaCorto(g)}, ${hora(g)}`.replace(/\.?$/, '.')}
+      </p>
+      <p>
+        Dónde ver cada título viene de <a href="https://www.justwatch.com">JustWatch</a>. Los videos se reproducen desde los canales oficiales de YouTube y desde{' '}
+        <a href="https://archive.org">Internet Archive</a>; esta página no guarda ninguno.
       </p>
       <p>Página personal, sin relación con esas comunidades.</p>
+      {matchMedia('(pointer: fine)').matches && (
+        <p><button class="enlace" onClick={cambiarPuntero}>{punteroPropio.value ? 'Usar el puntero normal' : 'Usar el puntero de la página'}</button></p>
+      )}
     </footer>
   );
 }

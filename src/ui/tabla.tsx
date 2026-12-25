@@ -1,9 +1,10 @@
 import { useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { mostrar } from '../datos';
+import { porK } from '../categorias';
 import { claveDe, enlaceTitulo, historial, minuto, quitarFiltros, ruta } from '../estado';
-import { nota, tier, votos } from '../puntaje';
-import { corto, dec, falta, nf, nombreEp, ritmo } from '../texto';
+import { PRINCIPAL, nota, tier, votos } from '../puntaje';
+import { corto, dec, epCorto, falta, fechaTexto, minutos, nf, ritmo } from '../texto';
 import type { Titulo } from '../tipos';
 import { recientes } from '../datos';
 import { Vacio } from './piezas';
@@ -21,20 +22,28 @@ const COLS: [Col, string][] = [
 
 /** Votos ganados desde la primera foto del día. */
 export function votosHoy(t: Titulo): number | null {
-  const cat = t.k === 'a' ? 'anime' : 'drama';
-  const u = historial.value[cat][t.id]?.at(-1);
-  const v = t.src[t.k === 'a' ? 'al' : 'mdl']?.[1];
+  const h = historial.value[porK[t.k].id][t.id];
+  const v = t.src[PRINCIPAL[t.k]]?.[1];
+  // IMDb solo cambia una vez al día: "hoy" es la diferencia con la foto anterior.
+  const u = t.k === 'p' || t.k === 's' ? h?.at(-2) : h?.at(-1);
   return u && v ? v - u[2] : null;
 }
 
 export function Tabla() {
+  const { cat } = ruta.value;
+  const cine = cat === 'peliculas' || cat === 'series';
+  // En cine "la siguen" sería repetir los votos.
+  const base = filtrados();
+  // Con un solo día de datos de IMDb todavía no hay contra qué comparar.
+  const hayHoy = !cine || base.some((t) => votosHoy(t) !== null);
+  const cols = COLS.filter(([k]) => !(k === 'hoy' && !hayHoy) && !(cine && k === 'pop') && !(cat === 'peliculas' && k === 'eps')).map(([k, n]) => [k, cat === 'peliculas' && k === 'prox' ? 'Estreno' : n] as const);
   const orden = useSignal<{ c: Col; sube: boolean }>({ c: 'nota', sube: false });
   const cuantos = useSignal(60);
   const { c, sube } = orden.value;
   const s = minuto.value;
   const valor = (t: Titulo): number | null =>
     c === 'nota' ? nota(t) : c === 'votos' ? votos(t) : c === 'hoy' ? votosHoy(t) : c === 'pop' ? t.pop : c === 'eps' ? t.eps : t.prox && t.prox.at > s ? t.prox.at : null;
-  const todos = filtrados()
+  const todos = base
     .map((t) => [t, valor(t)] as const)
     .sort(([, a], [, b]) => (a === null ? (b === null ? 0 : 1) : b === null ? -1 : sube ? a - b : b - a));
   const l = todos.slice(0, cuantos.value);
@@ -55,7 +64,7 @@ export function Tabla() {
           <tr>
             <th class="n">N.º</th>
             <th>Título</th>
-            {COLS.map(([k, n]) => (
+            {cols.map(([k, n]) => (
               <th key={k} class={`c-${k}`} aria-sort={c === k ? (sube ? 'ascending' : 'descending') : undefined}>
                 <button onClick={() => ordenar(k)}>{n}</button>
               </th>
@@ -83,18 +92,18 @@ export function Tabla() {
                   <span class={`ficha-tier t${g === '-' ? 'n' : g}`}>{g === '-' ? '?' : g}</span>
                   {n === null ? 'Sin nota' : dec(n, 2)}
                 </td>
-                <td class="c-votos">{nf.format(votos(t))}</td>
-                <td class="c-hoy">{hoy === null ? '' : hoy > 0 ? `+${nf.format(hoy)}` : '0'}</td>
-                <td class="c-pop">{corto(t.pop)}</td>
+                <td class="c-votos"><span>{nf.format(votos(t))}</span></td>
+                {hayHoy && <td class="c-hoy">{hoy === null ? '' : hoy > 0 ? `+${nf.format(hoy)}` : '0'}</td>}
+                {!cine && <td class="c-pop">{corto(t.pop)}</td>}
                 <td class="c-prox">
-                  {t.est === 'completo' ? 'Completo' : t.prox && t.prox.at > s ? (
+                  {t.k === 'p' && t.est === 'completo' ? [fechaTexto(t.ini), t.dur && minutos(t.dur)].filter(Boolean).join(', ') : t.est === 'completo' ? 'Completo' : t.prox && t.prox.at > s ? (
                     <>
-                      <b>{t.est === 'proximo' ? 'Estreno' : `Ep ${nombreEp(t.prox)}`} en {falta(t.prox.at, s)}</b>
+                      <b>{t.est === 'proximo' ? 'Estreno' : epCorto(t.prox)} en {falta(t.prox.at, s)}</b>
                       <span>{ritmo(t)}</span>
                     </>
-                  ) : t.est === 'proximo' ? 'Por estrenar' : t.est === 'emision' ? 'En emisión, sin fecha' : 'En pausa'}
+                  ) : t.est === 'proximo' ? 'Por estrenar' : t.est === 'emision' ? 'En emisión, sin fecha' : t.k === 's' ? 'Entre temporadas' : 'En pausa'}
                 </td>
-                <td class="c-eps">{t.est === 'completo' || t.emi == null ? (t.eps ?? '?') : `${t.emi} de ${t.eps ?? '?'}`}</td>
+                {cat !== 'peliculas' && <td class="c-eps">{t.est === 'completo' || t.emi == null ? (t.eps ?? '?') : `${t.emi} de ${t.eps ?? '?'}`}</td>}
               </tr>
             );
           })}

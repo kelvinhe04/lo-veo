@@ -1,74 +1,12 @@
-// Recolecta calificaciones, votos y calendario de anime y C-dramas y deja JSON listos para la página.
+// Recolecta calificaciones, votos, calendario y dónde ver gratis, y deja JSON listos para la página.
 // Se ejecuta cada media hora en GitHub Actions; cada pasada parte de lo que dejó la anterior.
 //
-//   node tools/recolectar.mjs            anime y dramas
-//   node tools/recolectar.mjs anime      solo anime
-//   node tools/recolectar.mjs drama      solo dramas
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
+//   node tools/recolectar.mjs                 todo
+//   node tools/recolectar.mjs anime drama     solo esas partes: anime, drama, cine
+import { mkdir } from 'node:fs/promises';
 import { CAMPOS, deAnilist, deMdl, fechaMdl } from '../src/comun.js';
-
-const CARPETA = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'data');
-const UA = { 'User-Agent': 'lo-veo-tierlist/1.0' };
-const AHORA = Math.floor(Date.now() / 1000);
-const DIA = Math.floor(AHORA / 86400);
-const HORA = 3600;
-const DIAS_HISTORIAL = 60;
-
-const espera = (ms) => new Promise((r) => setTimeout(r, ms));
-const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
-
-async function leer(nombre, defecto) {
-  try {
-    return JSON.parse(await readFile(path.join(CARPETA, nombre), 'utf8'));
-  } catch {
-    return defecto;
-  }
-}
-const guardar = (nombre, datos) => writeFile(path.join(CARPETA, nombre), JSON.stringify(datos));
-
-async function json(url, opciones = {}, intentos = 3) {
-  for (let i = 1; ; i++) {
-    try {
-      const r = await fetch(url, {
-        ...opciones,
-        headers: { ...UA, ...opciones.headers },
-        signal: AbortSignal.timeout(opciones.limite ?? 40000),
-      });
-      if (r.status === 429) {
-        await espera((Number(r.headers.get('retry-after')) || 30) * 1000);
-        throw new Error('429');
-      }
-      if (r.status === 404) return null;
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return await r.json();
-    } catch (e) {
-      if (i >= intentos) throw new Error(`${url.slice(0, 90)}: ${e.message}`);
-      await espera(1500 * i);
-    }
-  }
-}
-
-/** Recorre una lista con varias peticiones a la vez; un fallo suelto no detiene al resto. */
-async function enParalelo(lista, n, tarea) {
-  let i = 0;
-  let fallos = 0;
-  await Promise.all(
-    Array.from({ length: n }, async () => {
-      while (i < lista.length) {
-        const x = lista[i++];
-        try {
-          await tarea(x);
-        } catch (e) {
-          fallos++;
-          if (fallos <= 3) log('  fallo:', e.message);
-        }
-      }
-    }),
-  );
-  return fallos;
-}
+import { recolectarCine } from './cine.mjs';
+import { AHORA, CARPETA, DIA, DIAS_HISTORIAL, HORA, enParalelo, espera, guardar, json, leer, limpio, log } from './util.mjs';
 
 // ---------------------------------------------------------------- anime
 
@@ -359,8 +297,6 @@ function cadenciaDrama(conFecha) {
   return { eps: semana.length, dias };
 }
 
-const limpio = (s) => (s ?? '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
-
 async function sumarOtrasFuentes(titulos) {
   const cola = titulos.filter((t) => t.rev && t.t2 && t.ini).sort((a, b) => (a.revOt ?? 0) - (b.revOt ?? 0));
   const lote = [...cola.filter((t) => !t.revOt).slice(0, 200), ...cola.filter((t) => t.revOt && AHORA - t.revOt > 20 * HORA).slice(0, 60)];
@@ -426,11 +362,22 @@ async function anotarHistorial(clave, titulos, fuente) {
 // ---------------------------------------------------------------- inicio
 
 await mkdir(CARPETA, { recursive: true });
-const cual = process.argv[2];
-const tareas = [];
-if (cual !== 'drama') tareas.push(['anime', async () => anotarHistorial('anime', await recolectarAnime(), 'al')]);
-if (cual !== 'anime') tareas.push(['dramas', async () => anotarHistorial('drama', await recolectarDramas(), 'mdl')]);
-const res = await Promise.allSettled(tareas.map(([, f]) => f()));
-res.forEach((r, i) => r.status === 'rejected' && log(`${tareas[i][0]}: ERROR`, r.reason));
+const cuales = process.argv.slice(2);
+const toca = (n) => !cuales.length || cuales.includes(n);
+const res = await Promise.allSettled([
+  toca('anime') && recolectarAnime().then((l) => anotarHistorial('anime', l, 'al')),
+  toca('drama') && recolectarDramas().then((l) => anotarHistorial('drama', l, 'mdl')),
+]);
+// Va al final porque busca dónde ver también el anime y los dramas recién recolectados.
+if (toca('cine'))
+  res.push(
+    ...(await Promise.allSettled([
+      recolectarCine().then(async ({ peliculas, series }) => {
+        await anotarHistorial('peliculas', peliculas, 'imdb');
+        await anotarHistorial('series', series, 'imdb');
+      }),
+    ])),
+  );
+for (const r of res) if (r.status === 'rejected') log('ERROR', r.reason);
 log('listo');
 if (res.every((r) => r.status === 'rejected')) process.exit(1);

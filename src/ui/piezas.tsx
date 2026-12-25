@@ -1,12 +1,12 @@
 import type { ComponentChildren } from 'preact';
 import { recientes, ultimaLectura, sinConexion, cambios } from '../datos';
-import { claveDe, enlaceTitulo, minuto, segundo } from '../estado';
+import { claveDe, enlaceTitulo, esGratis, generado, minuto, pais, PAISES_VER, ruta, segundo, completoAqui } from '../estado';
 import { lista, sinVer } from '../lista';
-import { nota } from '../puntaje';
-import { cuenta, dec, diaCorto, falta } from '../texto';
+import { nota, tier } from '../puntaje';
+import { cuenta, dec, diaCorto, epCorto, falta, minutos } from '../texto';
 import type { Titulo } from '../tipos';
 
-export function Icono({ n }: { n: 'buscar' | 'cerrar' | 'listo' | 'mas' | 'menos' | 'sol' | 'luna' | 'auto' | 'campana' | 'calendario' | 'fuera' }) {
+export function Icono({ n }: { n: 'buscar' | 'cerrar' | 'listo' | 'mas' | 'menos' | 'sol' | 'luna' | 'auto' | 'campana' | 'calendario' | 'fuera' | 'ver' | 'otra' }) {
   const d = {
     buscar: 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.5 15.5 21 21',
     cerrar: 'M5 5l14 14M19 5 5 19',
@@ -19,9 +19,11 @@ export function Icono({ n }: { n: 'buscar' | 'cerrar' | 'listo' | 'mas' | 'menos
     campana: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15ZM10 21h4',
     calendario: 'M4 6h16v14H4ZM4 10.5h16M8 3v4M16 3v4',
     fuera: 'M9 5H5v14h14v-4M13 4h7v7M20 4l-9 9',
+    ver: 'M7 4.5 19.5 12 7 19.500Z',
+    otra: 'M4 7h3.500l9 10H20M4 17h3.500l2.500-2.800M13.500 9.800 16.500 7H20M17.500 4.500 20 7l-2.500 2.500M17.500 14.500 20 17l-2.500 2.500',
   }[n];
   return (
-    <svg class="icono" viewBox="0 0 24 24" aria-hidden="true">
+    <svg class={`icono i-${n}`} viewBox="0 0 24 24" aria-hidden="true">
       <path d={d} />
     </svg>
   );
@@ -30,6 +32,7 @@ export function Icono({ n }: { n: 'buscar' | 'cerrar' | 'listo' | 'mas' | 'menos
 /** La franja del póster: lo primero que se quiere saber es si está completo o cuándo sale lo que sigue. */
 export function Franja({ t }: { t: Titulo }) {
   const s = minuto.value;
+  if (t.k === 'p' && t.est === 'completo') return <span class="franja completo">{[t.ini?.slice(0, 4), t.dur && minutos(t.dur)].filter(Boolean).join(', ')}</span>;
   if (t.est === 'completo')
     return (
       <span class="franja completo">
@@ -42,7 +45,7 @@ export function Franja({ t }: { t: Titulo }) {
   if (t.prox && t.prox.at > s) {
     return (
       <span class={`franja ${t.est}`}>
-        {t.est === 'proximo' && t.prox.ep === 1 ? 'Estreno' : `Ep ${t.prox.hasta ? `${t.prox.ep}-${t.prox.hasta}` : t.prox.ep}`} en {falta(t.prox.at, s)}
+        {t.est === 'proximo' && t.prox.ep === 1 ? 'Estreno' : epCorto(t.prox)} en {falta(t.prox.at, s)}
       </span>
     );
   }
@@ -61,7 +64,7 @@ function mesCorto(f: string): string {
 
 export function Nota({ t }: { t: Titulo }) {
   const n = nota(t);
-  return n === null ? <span class="nota sin">Sin nota</span> : <span class="nota">{dec(n)}</span>;
+  return n === null ? <span class="nota sin">Sin nota</span> : <span class={`nota t${tier(t)}`}>{dec(n)}</span>;
 }
 
 export function Poster({ t, ancho = 150 }: { t: Titulo; ancho?: number }) {
@@ -69,10 +72,21 @@ export function Poster({ t, ancho = 150 }: { t: Titulo; ancho?: number }) {
   const e = lista.value[clave];
   const nuevos = e ? sinVer(e, t) : 0;
   const total = t.eps ?? t.emi;
+  const n = nota(t);
+  const g = tier(t);
+  const gratis = esGratis(clave);
   return (
-    <a class={`poster${recientes.value.has(clave) ? ' cambio' : ''}`} href={enlaceTitulo(t)} data-clave={clave}>
+    <a
+      class={`poster${recientes.value.has(clave) ? ' cambio' : ''}`} href={enlaceTitulo(t)} data-clave={clave}
+      data-nota={n === null ? undefined : dec(n)} data-tier={g === '-' ? undefined : g}
+    >
       <span class="marco">
         <img src={t.img} alt="" loading="lazy" width={ancho} height={Math.round(ancho * 1.42)} />
+        {gratis && (
+          <span class={`gratis${completoAqui(clave) ? ' aqui' : ''}`} title={completoAqui(clave) ? 'Se ve gratis aquí mismo' : `Gratis en ${PAISES_VER[pais.value]}`}>
+            <Icono n="ver" />
+          </span>
+        )}
         {nuevos > 0 && <span class="pendientes" title={cuenta(nuevos, 'episodio sin ver', 'episodios sin ver')}>{nuevos}</span>}
         <Franja t={t} />
         {e && total ? <span class="avance" style={{ width: `${Math.min(100, (e.progreso / total) * 100)}%` }} /> : null}
@@ -80,7 +94,7 @@ export function Poster({ t, ancho = 150 }: { t: Titulo; ancho?: number }) {
       <span class="titulo">{t.t}</span>
       <span class="datos">
         <Nota t={t} />
-        {t.fmt === 'Película' ? <span>Película</span> : (t.eps ?? t.emi) ? <span>{cuenta((t.eps ?? t.emi)!, 'ep', 'eps')}</span> : null}
+        {t.k === 'p' ? null : t.fmt === 'Película' ? <span>Película</span> : t.k === 's' && t.nt ? <span>{cuenta(t.nt, 'temp.', 'temp.')}</span> : (t.eps ?? t.emi) ? <span>{cuenta((t.eps ?? t.emi)!, 'ep', 'eps')}</span> : null}
       </span>
     </a>
   );
@@ -88,7 +102,11 @@ export function Poster({ t, ancho = 150 }: { t: Titulo; ancho?: number }) {
 
 /** Dice en palabras cuándo se leyó por última vez y qué se movió. */
 export function EnVivo() {
+  const { cat } = ruta.value;
   const c = cambios.value[0];
+  // IMDb publica sus votos una vez al día: aquí no hay nada que leer cada minuto.
+  if (cat === 'peliculas' || cat === 'series')
+    return generado.value[cat] ? <p class="vivo">Votos de IMDb al día, {diaCorto(generado.value[cat])}</p> : <p class="vivo" />;
   const hace = ultimaLectura.value ? Math.max(0, segundo.value - Math.floor(ultimaLectura.value / 1000)) : null;
   if (sinConexion.value) return <p class="vivo cortado">Sin respuesta de la fuente. Reintento en un momento.</p>;
   return (

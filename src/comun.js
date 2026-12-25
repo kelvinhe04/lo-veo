@@ -1,6 +1,9 @@
 // Lo que comparten la página y el recolector: cómo se convierte cada respuesta en un título.
 
-export const CAMPOS = `id idMal title{romaji english native} coverImage{large color} format status episodes duration
+/** En cuántos archivos se reparten las sinopsis de películas y series. */
+export const PARTES = 24;
+
+export const CAMPOS = `id idMal title{romaji english native} coverImage{large} bannerImage trailer{id site} format status episodes duration
  season seasonYear startDate{year month day} endDate{year month day} genres averageScore popularity trending
  countryOfOrigin nextAiringEpisode{episode airingAt} airingSchedule(notYetAired:true,perPage:3){nodes{episode airingAt}}
  studios(isMain:true){nodes{name}} stats{scoreDistribution{score amount} statusDistribution{status amount}}`;
@@ -35,6 +38,8 @@ export function deAnilist(m, previo) {
     t: m.title.english || m.title.romaji,
     t2: m.title.english && m.title.english !== m.title.romaji ? m.title.romaji : m.title.native,
     img: m.coverImage.large,
+    fondo: m.bannerImage ?? previo?.fondo,
+    tra: m.trailer?.site === 'youtube' ? m.trailer.id : undefined,
     est: ESTADO[m.status] ?? 'completo',
     fmt: FORMATO[m.format] ?? m.format,
     eps: m.episodes,

@@ -1,10 +1,11 @@
 import { useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { mostrar } from '../datos';
-import { claveDe, deCategoria, enlaceTitulo, filtrar, filtro, minuto, quitarFiltros, ruta } from '../estado';
+import { porId } from '../categorias';
+import { PAISES_VER, claveDe, deCategoria, enlaceTitulo, esGratis, filtrar, filtro, minuto, pais, quitarFiltros, ruta } from '../estado';
 import { lista } from '../lista';
-import { CORTES, nota, tier, votos } from '../puntaje';
-import { PAISES, cuenta, dec, falta, genero as nombreGenero, nombreEp } from '../texto';
+import { CORTES, MINIMO, nota, tier, votos } from '../puntaje';
+import { cuenta, dec, epCorto, falta, genero as nombreGenero, nombrePais, nf } from '../texto';
 import type { Tier, Titulo } from '../tipos';
 import { Poster, Vacio } from './piezas';
 
@@ -18,12 +19,13 @@ export function filtrados(): Titulo[] {
       (!f.genero || t.gen.includes(f.genero)) &&
       (!f.anio || (t.temp ?? t.ini ?? '').startsWith(f.anio)) &&
       (!f.origen || t.org === f.origen) &&
+      (!f.gratis || esGratis(claveDe(t))) &&
       (!f.sinVistos || !['completado', 'abandonado'].includes(mia[claveDe(t)]?.estado)),
   );
 }
 
 const PRIMEROS: Record<Tier, number> = { S: 24, A: 24, B: 24, C: 24, D: 20, '-': 20 };
-const ANCHO: Record<Tier, number> = { S: 156, A: 132, B: 116, C: 102, D: 92, '-': 92 };
+const ANCHO: Record<Tier, number> = { S: 176, A: 148, B: 126, C: 108, D: 94, '-': 94 };
 
 export function Tiers() {
   const abiertos = useSignal<Partial<Record<Tier, number>>>({});
@@ -34,7 +36,7 @@ export function Tiers() {
   for (const k of Object.keys(grupos) as Tier[])
     grupos[k].sort((a, b) => (k === '-' ? b[0].pop - a[0].pop : b[1] - a[1] || votos(b[0]) - votos(a[0])));
 
-  const cortes = CORTES[ruta.value.cat === 'anime' ? 'a' : 'd'];
+  const cortes = CORTES[porId[ruta.value.cat].k];
   const filas = [...cortes.map(([t]) => t), '-' as Tier].map((t) => ({ t, l: grupos[t].slice(0, (abiertos.value[t] ?? 0) + PRIMEROS[t]) }));
   const visibles = filas.flatMap((x) => x.l.map(([t]) => claveDe(t)));
   useEffect(() => mostrar(visibles), [visibles.join()]);
@@ -68,7 +70,7 @@ export function Tiers() {
               </div>
               {total > l.length && (
                 <button class="mas" onClick={() => (abiertos.value = { ...abiertos.value, [t]: (abiertos.value[t] ?? 0) + 48 })}>
-                  Ver {Math.min(48, total - l.length)} más de {total - l.length}
+                  {total - l.length > 48 ? `Ver 48 más de ${total - l.length}` : `Ver los ${total - l.length} que faltan`}
                 </button>
               )}
             </section>
@@ -85,7 +87,7 @@ function SalePronto() {
   const mia = lista.value;
   if (filtro.value.estado === 'completo') return null;
   const l = deCategoria.value
-    .filter((t) => t.prox && t.prox.at > s && t.prox.at < s + 3 * 86400)
+    .filter((t) => t.prox && t.prox.at > s && t.prox.at < s + (t.k === 'p' ? 30 : 3) * 86400)
     // Lo que sigue la persona va primero; el resto, lo más popular del momento.
     .sort((a, b) => Number(!!mia[claveDe(b)]) - Number(!!mia[claveDe(a)]) || b.pop - a.pop)
     .slice(0, 12)
@@ -98,10 +100,10 @@ function SalePronto() {
         {l.map((t) => (
           <li key={t.id}>
             <a href={enlaceTitulo(t)}>
-              <img src={t.img} alt="" loading="lazy" width="38" height="54" />
+              <img src={t.img} alt="" loading="lazy" width="44" height="62" />
               <span>
                 <b>{t.t}</b>
-                <span>Ep {nombreEp(t.prox!)} en {falta(t.prox!.at, s)}</span>
+                <span>{t.k === 'p' ? 'Se estrena' : epCorto(t.prox!)} en {falta(t.prox!.at, s)}</span>
               </span>
             </a>
           </li>
@@ -112,27 +114,39 @@ function SalePronto() {
 }
 
 function ComoSeCalcula() {
-  const anime = ruta.value.cat === 'anime';
-  const hayMal = anime && deCategoria.value.some((t) => t.src.mal);
+  const { cat } = ruta.value;
+  const { k } = porId[cat];
+  const hayMal = k === 'a' && deCategoria.value.some((t) => t.src.mal);
+  const minimo = nf.format(MINIMO[k]);
   return (
     <details class="calculo">
       <summary>Cómo se calcula la nota</summary>
-      {anime ? (
+      {k === 'a' ? (
         <p>
           {hayMal ? 'Se combinan las calificaciones de AniList, Kitsu y MyAnimeList.' : 'Se combinan las calificaciones de AniList y Kitsu. MyAnimeList se suma en cuanto vuelva a responder el servicio que la lee.'} Cada página pesa según cuántos votos tiene, y un título con pocos votos se
-          acerca al promedio general hasta que junte más. Hacen falta 60 votos para entrar en la lista.
+          acerca al promedio general hasta que junte más. Hacen falta {minimo} votos para entrar en la lista.
+        </p>
+      ) : k === 'd' ? (
+        <p>
+          La nota sale de los votos de MyDramaList, la comunidad más grande de dramas asiáticos. Un título con pocos votos se acerca al promedio general
+          hasta que junte más, y hacen falta {minimo} para entrar en la lista. Bangumi y TVmaze aparecen en cada ficha como segunda opinión. En dramas la gente
+          califica más alto que en anime, por eso los cortes son distintos.
         </p>
       ) : (
         <p>
-          La nota sale de los votos de MyDramaList, la comunidad más grande de dramas asiáticos. Un título con pocos votos se acerca al promedio general
-          hasta que junte más, y hacen falta 25 para entrar en la lista. Bangumi y TVmaze aparecen en cada ficha como segunda opinión. En dramas la gente
-          califica más alto que en anime, por eso los cortes son distintos.
+          La nota sale de los votos de IMDb. Un título con pocos votos se acerca al promedio general hasta que junte más, y hacen falta {minimo} para entrar
+          en la lista. TMDB{k === 's' ? ', TVmaze' : ''} y la crítica de Rotten Tomatoes aparecen en cada ficha como segunda opinión. El anime y los dramas chinos no salen aquí porque
+          tienen su propia lista.
         </p>
       )}
-      <p>
-        Los votos se vuelven a leer mientras tienes la página abierta, y un título cambia de tier en cuanto su nota cruza el corte. Si pasa un rato sin
-        movimiento es porque esa comunidad todavía no publica votos nuevos.
-      </p>
+      {k === 'a' || k === 'd' ? (
+        <p>
+          Los votos se vuelven a leer mientras tienes la página abierta, y un título cambia de tier en cuanto su nota cruza el corte. Si pasa un rato sin
+          movimiento es porque esa comunidad todavía no publica votos nuevos.
+        </p>
+      ) : (
+        <p>IMDb publica sus votos una vez al día, así que aquí los cambios se ven de un día para otro y no minuto a minuto.</p>
+      )}
     </details>
   );
 }
@@ -149,14 +163,15 @@ export function Filtros() {
   const l = deCategoria.value;
   const generos = [...new Set(l.flatMap((t) => t.gen))].map((g) => [g, nombreGenero(g)]).sort((a, b) => a[1].localeCompare(b[1], 'es'));
   const anios = [...new Set(l.map((t) => (t.temp ?? t.ini ?? '').slice(0, 4)).filter(Boolean))].sort().reverse();
-  const origenes = [...new Set(l.map((t) => t.org).filter(Boolean))] as string[];
-  const activos = f.estado !== 'todos' || f.genero || f.anio || f.origen || f.sinVistos;
+  const origenes = ([...new Set(l.map((t) => t.org).filter(Boolean))] as string[]).map((o) => [o, nombrePais(o)]).sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  const activos = f.estado !== 'todos' || f.genero || f.anio || f.origen || f.sinVistos || f.gratis;
+  const peli = ruta.value.cat === 'peliculas';
   const elegir = (campo: 'genero' | 'anio' | 'origen') => (e: Event) => filtrar({ [campo]: (e.currentTarget as HTMLSelectElement).value });
   return (
     <div class="filtros">
       <div class="segmentos" role="group" aria-label="Estado">
-        {ESTADOS.map(([v, n]) => (
-          <button key={v} aria-pressed={f.estado === v} onClick={() => filtrar({ estado: v })}>{n}</button>
+        {ESTADOS.filter(([v]) => !peli || v === 'todos' || v === 'proximo').map(([v, n]) => (
+          <button key={v} aria-pressed={f.estado === v} onClick={() => filtrar({ estado: v })}>{peli && v === 'todos' ? 'Estrenadas' : n}</button>
         ))}
       </div>
       <select aria-label="Género" value={f.genero} onChange={elegir('genero')}>
@@ -169,8 +184,12 @@ export function Filtros() {
       </select>
       <select aria-label="Origen" value={f.origen} onChange={elegir('origen')}>
         <option value="">Origen</option>
-        {origenes.map((o) => <option key={o} value={o}>{PAISES[o] ?? o}</option>)}
+        {origenes.map(([o, n]) => <option key={o} value={o}>{n}</option>)}
       </select>
+      <label class="casilla">
+        <input type="checkbox" checked={f.gratis} onChange={(e) => filtrar({ gratis: e.currentTarget.checked })} />
+        Gratis en {PAISES_VER[pais.value]}
+      </label>
       <label class="casilla">
         <input type="checkbox" checked={f.sinVistos} onChange={(e) => filtrar({ sinVistos: e.currentTarget.checked })} />
         Ocultar lo que ya vi

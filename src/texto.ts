@@ -1,4 +1,4 @@
-import type { Titulo } from './tipos';
+import type { Proximo, Titulo } from './tipos';
 
 export const LOCAL = 'es-419';
 export const nf = new Intl.NumberFormat(LOCAL);
@@ -54,6 +54,7 @@ const unir = (l: string[]) => (l.length < 2 ? (l[0] ?? '') : `${l.slice(0, -1).j
 /** Cada cuánto sale un episodio, en palabras. */
 export function ritmo(t: Titulo): string | null {
   const c = t.cad;
+  if (t.k === 's' && c?.dias) return t.est === 'emision' ? `Sale los ${unir(c.dias.map((d) => DIAS[d] + (DIAS[d].endsWith('s') ? '' : 's')))}${t.net ? ` en ${t.net}` : ''}` : null;
   if (!c) return t.k === 'a' && t.prox && t.fmt === 'Serie' && t.eps === t.prox.ep ? 'Es el último episodio' : null;
   if (c.cada) return c.cada === 7 ? 'Sale un episodio por semana' : c.cada === 1 ? 'Sale un episodio cada día' : `Sale un episodio cada ${c.cada} días`;
   if (c.eps && c.dias) {
@@ -81,19 +82,27 @@ export function duracionTotal(t: Titulo): string | null {
   return m >= 90 ? `${nf.format(Math.round(m / 60))} h` : `${m} min`;
 }
 export const episodios = (t: Titulo) => (t.fmt === 'Película' ? 'Película' : t.eps ? cuenta(t.eps, 'episodio', 'episodios') : null);
-export const nombreEp = (p: { ep: number; hasta?: number }) => (p.hasta ? `${p.ep} al ${p.hasta}` : String(p.ep));
+export const nombreEp = (p: Proximo) => (p.hasta ? `${p.ep} al ${p.hasta}` : String(p.ep)) + (p.temp ? ` de la temporada ${p.temp}` : '');
+/** "Ep 5", "Ep 5-6" o "T2 E5". */
+export const epCorto = (p: Proximo) => `${p.temp ? `T${p.temp} E` : 'Ep '}${p.hasta ? `${p.ep}-${p.hasta}` : p.ep}`;
+/** 139 -> "2 h 19 min" */
+export const minutos = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
+export const COMO_ESTA = { completo: 'completo', emision: 'en emisión', proximo: 'por estrenar', pausa: 'en pausa', cancelado: 'cancelado' };
 
 const GENEROS: Record<string, string> = {
   Action: 'Acción', Adventure: 'Aventura', Comedy: 'Comedia', Drama: 'Drama', Ecchi: 'Ecchi', Fantasy: 'Fantasía', Horror: 'Terror',
   'Mahou Shoujo': 'Chicas mágicas', Mecha: 'Mecha', Music: 'Música', Mystery: 'Misterio', Psychological: 'Psicológico', Romance: 'Romance',
   'Sci-Fi': 'Ciencia ficción', 'Slice of Life': 'Vida cotidiana', Sports: 'Deportes', Supernatural: 'Sobrenatural', Thriller: 'Suspenso',
+  Animation: 'Animación', Western: 'Vaqueros', Reality: 'Telerrealidad', History: 'Histórico',
   Historical: 'Histórico', Wuxia: 'Wuxia', Business: 'Negocios', Crime: 'Crimen', Family: 'Familia', Food: 'Comida', Friendship: 'Amistad',
   Law: 'Legal', Life: 'Vida', 'Martial Arts': 'Artes marciales', Medical: 'Médico', Melodrama: 'Melodrama', Military: 'Militar',
   Political: 'Política', School: 'Escolar', Youth: 'Juventud', War: 'Guerra', Detective: 'Detectives', Investigation: 'Investigación',
   Suspense: 'Suspenso', Documentary: 'Documental', Sitcom: 'Comedia de situación', 'Tokusatsu': 'Tokusatsu', Mature: 'Adulto', Animals: 'Animales',
 };
 export const genero = (g: string) => GENEROS[g] ?? g;
-export const PAISES: Record<string, string> = { JP: 'Japón', CN: 'China', KR: 'Corea', TW: 'Taiwán', HK: 'Hong Kong' };
+const paises = new Intl.DisplayNames([LOCAL], { type: 'region' });
+const PROPIOS: Record<string, string> = { KR: 'Corea', HK: 'Hong Kong' };
+export const nombrePais = (c: string) => PROPIOS[c] ?? (/^[A-Z]{2}$/.test(c) ? (paises.of(c) ?? c) : c);
 
 /** Texto plano a partir de una descripción con etiquetas. */
 export function plano(html: string | null | undefined): string {

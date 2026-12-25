@@ -1,34 +1,41 @@
 import { useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { mostrar, refrescarAnime, traer } from '../datos';
+import { porId } from '../categorias';
 import { cuentasAbiertas, enlace, enlaceTitulo, minuto, ruta, titulos } from '../estado';
 import { ESTADOS, anotar, lista, pedirPermiso, permiso, sinVer } from '../lista';
 import { tierDeNota } from '../puntaje';
-import { cuenta, falta, nombreEp } from '../texto';
-import type { Entrada, EstadoLista, Tier, Titulo } from '../tipos';
+import { cuenta, epCorto, falta } from '../texto';
+import type { Entrada, EstadoLista, K, Tier, Titulo } from '../tipos';
 import { Icono, Poster, Vacio } from './piezas';
 
 /** El título en vivo o, si no está cargado, uno armado con lo que se guardó en la lista. */
 export const deEntrada = (e: Entrada): Titulo =>
   titulos.value.get(e.clave) ?? {
-    k: e.clave[0] as 'a' | 'd', id: Number(e.clave.slice(2)), slug: e.slug, mal: e.mal, t: e.t, img: e.img, est: 'completo', eps: e.eps, dur: null, prox: null,
+    k: e.clave[0] as K, id: Number(e.clave.slice(2)), slug: e.slug, mal: e.mal, t: e.t, img: e.img, est: 'completo', eps: e.eps, dur: null, prox: null,
     ini: null, fin: null, gen: [], pop: 0, src: {},
   };
 
 export function MiLista() {
-  const cat = ruta.value.cat;
-  const modo = useSignal<EstadoLista | 'notas'>('viendo');
+  const { cat } = ruta.value;
+  const { k, ninguno } = porId[cat];
+  const elegido = useSignal<EstadoLista | 'notas' | null>(null);
   const cuantos = useSignal(60);
-  const mias = Object.values(lista.value).filter((e) => e.clave[0] === (cat === 'anime' ? 'a' : 'd'));
+  const mias = Object.values(lista.value).filter((e) => e.clave[0] === k);
   const elegir = (x: EstadoLista | 'notas') => {
-    modo.value = x;
+    elegido.value = x;
     cuantos.value = 60;
   };
   const de = (x: EstadoLista) => mias.filter((e) => e.estado === x);
+  // Una película se tiene pendiente o ya se vio; los otros estados solo salen si se importó alguno.
+  const estados = (Object.keys(ESTADOS) as EstadoLista[]).filter((x) => k !== 'p' || x === 'pendiente' || x === 'completado' || de(x).length);
+  const nombre = (x: EstadoLista) => (k === 'p' && x === 'completado' ? 'Vistas' : ESTADOS[x]);
+  // Mientras no se elija otra cosa, se abre en lo primero que tenga algo.
+  const modo = elegido.value ?? estados.find((x) => de(x).length) ?? 'viendo';
   const enModo = mias
-    .filter((e) => (modo.value === 'notas' ? e.nota > 0 : e.estado === modo.value))
+    .filter((e) => (modo === 'notas' ? e.nota > 0 : e.estado === modo))
     .sort((a, b) =>
-      modo.value === 'notas' ? b.nota - a.nota : sinVer(b, titulos.value.get(b.clave)) - sinVer(a, titulos.value.get(a.clave)) || b.cambio - a.cambio,
+      modo === 'notas' ? b.nota - a.nota : sinVer(b, titulos.value.get(b.clave)) - sinVer(a, titulos.value.get(a.clave)) || b.cambio - a.cambio,
     );
   // Una lista importada puede traer miles de títulos: se dibujan por partes.
   const visibles = enModo.slice(0, cuantos.value);
@@ -38,16 +45,16 @@ export function MiLista() {
     // Lo importado de otra página puede no venir en los datos recolectados: se pide aparte.
     const faltan = visibles.filter((e) => !titulos.value.has(e.clave));
     if (cat === 'anime' && faltan.length) void Promise.allSettled(partir(faltan.map((e) => Number(e.clave.slice(2)))).map(refrescarAnime));
-    else for (const e of faltan.slice(0, 8)) void traer('drama', Number(e.clave.slice(2)), e.slug).catch(() => {});
+    else for (const e of faltan.slice(0, 8)) void traer(cat, Number(e.clave.slice(2)), e.slug).catch(() => {});
   }, [claves.join()]);
 
   if (!mias.length)
     return (
-      <Vacio titulo={cat === 'anime' ? 'Aún no llevas ningún anime' : 'Aún no llevas ningún C-drama'}>
-        <p>Abre cualquier título y elige "Viendo" o "Pendiente", o trae la lista que ya tienes en otra página.</p>
+      <Vacio titulo={`Aún no llevas ${ninguno}`}>
+        <p>Abre cualquier título y elige {k === 'p' ? '"Pendiente" o "Ya la vi"' : '"Viendo" o "Pendiente"'}{k === 'a' || k === 'd' ? ', o trae la lista que ya tienes en otra página' : ''}.</p>
         <p class="acciones">
           <a class="boton" href={enlace(cat)}>Ver la tier list</a>
-          <button class="boton suave" onClick={() => (cuentasAbiertas.value = true)}>Traer mi lista</button>
+          {(k === 'a' || k === 'd') && <button class="boton suave" onClick={() => (cuentasAbiertas.value = true)}>Traer mi lista</button>}
         </p>
       </Vacio>
     );
@@ -55,12 +62,12 @@ export function MiLista() {
     <>
       <div class="filtros">
         <div class="segmentos" role="group" aria-label="Mi lista">
-          {(Object.keys(ESTADOS) as EstadoLista[]).map((x) => (
-            <button key={x} aria-pressed={modo.value === x} onClick={() => elegir(x)}>
-              {ESTADOS[x]} <span class="cuenta">{de(x).length}</span>
+          {estados.map((x) => (
+            <button key={x} aria-pressed={modo === x} onClick={() => elegir(x)}>
+              {nombre(x)} <span class="cuenta">{de(x).length}</span>
             </button>
           ))}
-          <button aria-pressed={modo.value === 'notas'} onClick={() => elegir('notas')}>Mi tier list</button>
+          <button aria-pressed={modo === 'notas'} onClick={() => elegir('notas')}>Mi tier list</button>
         </div>
         {permiso.value === 'default' && (
           <button class="boton suave" onClick={pedirPermiso}>
@@ -70,10 +77,10 @@ export function MiLista() {
         )}
       </div>
       {!visibles.length ? (
-        <Vacio titulo={modo.value === 'notas' ? 'Todavía no has puesto notas' : `Nada en "${ESTADOS[modo.value]}"`}>
-          {modo.value === 'notas' && <p>Abre un título de tu lista y ponle una nota del 1 al 10: aquí se arma tu propia tier list.</p>}
+        <Vacio titulo={modo === 'notas' ? 'Todavía no has puesto notas' : `Nada en "${nombre(modo as EstadoLista)}"`}>
+          {modo === 'notas' && <p>Abre un título de tu lista y ponle una nota del 1 al 10: aquí se arma tu propia tier list.</p>}
         </Vacio>
-      ) : modo.value === 'notas' ? (
+      ) : modo === 'notas' ? (
         <MisTiers l={visibles} />
       ) : (
         <ul class="milista">
@@ -105,14 +112,14 @@ function Fila({ e }: { e: Entrada }) {
           <b>{t.t}</b>
           <span>
             {t.est === 'emision'
-              ? t.prox && t.prox.at > s ? `Episodio ${nombreEp(t.prox)} en ${falta(t.prox.at, s)}` : 'En emisión, sin fecha para el próximo'
+              ? t.prox && t.prox.at > s ? `${epCorto(t.prox)} en ${falta(t.prox.at, s)}` : 'En emisión, sin fecha para el próximo'
               : t.est === 'proximo' ? (t.prox && t.prox.at > s ? `Se estrena en ${falta(t.prox.at, s)}` : 'Por estrenar')
-              : t.est === 'completo' ? 'Completo' : 'En pausa'}
+              : t.k === 'p' ? t.ini?.slice(0, 4) : t.est === 'completo' ? 'Completo' : t.k === 's' ? 'Entre temporadas' : 'En pausa'}
           </span>
           {nuevos > 0 && <span class="nuevos">{cuenta(nuevos, 'episodio sin ver', 'episodios sin ver')}</span>}
         </span>
       </a>
-      <div class="paso">
+      {t.k !== 'p' && <div class="paso">
         <div class="barra">
           {t.emi && escala ? <i class="salidos" style={{ width: `${(t.emi / escala) * 100}%` }} /> : null}
           <i style={{ width: `${escala ? Math.min(100, (e.progreso / escala) * 100) : 0}%` }} />
@@ -124,7 +131,7 @@ function Fila({ e }: { e: Entrada }) {
         <button class="redondo lleno" aria-label={`Sumar un episodio visto de ${t.t}`} disabled={!!total && e.progreso >= total} onClick={() => anotar(t, { progreso: e.progreso + 1 })}>
           <Icono n="mas" />
         </button>
-      </div>
+      </div>}
     </li>
   );
 }

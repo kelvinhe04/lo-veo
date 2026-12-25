@@ -1,5 +1,6 @@
 import { computed, effect, signal } from '@preact/signals';
 import { avisar, claveDe, guardarLocal, leerLocal, minuto, titulos } from './estado';
+import { nombreEp } from './texto';
 import type { Entrada, EstadoLista, Titulo } from './tipos';
 
 export const ESTADOS: Record<EstadoLista, string> = {
@@ -110,16 +111,16 @@ export function vigilar(): void {
       const v = (vistos[e.clave] ??= {});
       const textos: string[] = [];
       if (v.at && v.at <= s) {
-        textos.push(`Ya salió el episodio ${v.ep}`);
+        textos.push(v.ep === 'estreno' ? 'Ya se estrenó' : `Ya salió el episodio ${v.ep}`);
         delete v.at;
         cambio = true;
       }
       if (t.prox && t.prox.at > s && t.prox.at !== v.at) {
         v.at = t.prox.at;
-        v.ep = t.prox.hasta ? `${t.prox.ep} al ${t.prox.hasta}` : String(t.prox.ep);
+        v.ep = t.k === 'p' ? 'estreno' : nombreEp(t.prox);
         cambio = true;
       }
-      if (v.est && v.est !== t.est && t.est === 'completo') textos.push('Ya está completo');
+      if (v.est && v.est !== t.est && t.est === 'completo' && t.k !== 'p') textos.push('Ya está completo');
       if (v.est !== t.est) {
         v.est = t.est;
         cambio = true;
@@ -153,7 +154,7 @@ export function descargarCalendario(l: Titulo[], nombre: string): boolean {
     const poner = (ep: string, at: number, regla?: string) =>
       eventos.push(
         ['BEGIN:VEVENT', `UID:${claveDe(t)}-${ep}@lo-veo`, `DTSTAMP:${sello(ahora())}`, `DTSTART:${sello(at)}`,
-          `DTEND:${sello(at + (t.dur ?? 30) * 60)}`, `SUMMARY:${escapar(`${t.t}: ${regla ? 'episodio nuevo' : `episodio ${ep}`}`)}`,
+          `DTEND:${sello(at + (t.dur ?? 30) * 60)}`, `SUMMARY:${escapar(`${t.t}: ${t.k === 'p' ? 'estreno' : regla ? 'episodio nuevo' : `episodio ${ep}`}`)}`,
           ...(regla ? [regla] : []), 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Episodio nuevo', 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT',
         ].map(doblar).join('\r\n'),
       );
@@ -166,7 +167,7 @@ export function descargarCalendario(l: Titulo[], nombre: string): boolean {
       if (porHora.size) continue;
     }
     const quedan = t.eps ? t.eps - p.ep + 1 : 12;
-    poner(p.hasta ? `${p.ep} al ${p.hasta}` : String(p.ep), p.at, t.cad?.cada && quedan > 1 ? `RRULE:FREQ=DAILY;INTERVAL=${t.cad.cada};COUNT=${quedan}` : undefined);
+    poner(nombreEp(p), p.at, t.cad?.cada && quedan > 1 ? `RRULE:FREQ=DAILY;INTERVAL=${t.cad.cada};COUNT=${quedan}` : undefined);
   }
   if (!eventos.length) return false;
   descargar(`${nombre}.ics`, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Lo veo//ES', 'CALSCALE:GREGORIAN', ...eventos, 'END:VCALENDAR', ''].join('\r\n'), 'text/calendar');

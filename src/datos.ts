@@ -1,6 +1,7 @@
-import { signal } from '@preact/signals';
-import { CAMPOS, PAIS_MDL, deAnilist, deMdl } from './comun';
-import { claveDe, carga, generado, historial, ruta, titulos } from './estado';
+import { effect, signal } from '@preact/signals';
+import { CATEGORIAS, porId } from './categorias';
+import { CAMPOS, PARTES, deAnilist, deMdl } from './comun';
+import { aqui, claveDe, carga, donde, generado, historial, pais, ruta, titulos } from './estado';
 import { votos } from './puntaje';
 import type { Categoria, Titulo } from './tipos';
 
@@ -72,21 +73,33 @@ export const agregar = (l: Titulo[]) => aplicar(l, false);
 
 // ------------------------------------------------------------ carga inicial
 
+const sello = () => Math.floor(Date.now() / 300000);
+let fondos: Promise<Record<string, string>> | undefined;
 async function cargarArchivo(cat: Categoria): Promise<void> {
-  const d = await pedir(`./data/${cat}.json?v=${Math.floor(Date.now() / 300000)}`);
+  // Las imágenes anchas de los dramas (y del anime que no tiene) llegan aparte.
+  const anchas = cat === 'anime' || cat === 'drama' ? await (fondos ??= pedir('./data/fondos.json').catch(() => ({}))) : {};
+  const d = await pedir(`./data/${cat}.json?v=${sello()}`, {}, 40000);
   if (d.gen <= generado.value[cat]) return;
+  for (const t of d.titulos) t.fondo ??= anchas[claveDe(t)];
   aplicar(d.titulos, generado.value[cat] > 0);
   generado.value = { ...generado.value, [cat]: d.gen };
 }
 
-export async function cargar(cat: Categoria): Promise<void> {
+const pedidas = new Map<Categoria, Promise<void>>();
+/** Trae una categoría la primera vez que hace falta. */
+export function cargar(cat: Categoria): Promise<void> {
+  let p = pedidas.get(cat);
+  if (!p) pedidas.set(cat, (p = traerCategoria(cat)));
+  return p;
+}
+async function traerCategoria(cat: Categoria): Promise<void> {
   try {
     await cargarArchivo(cat);
     carga.value = { ...carga.value, [cat]: 'lista' };
   } catch {
     // Sin archivo todavía hay anime: AniList responde directo al navegador.
     try {
-      if (cat === 'drama') throw new Error();
+      if (cat !== 'anime') throw new Error();
       for (const f of ['status:RELEASING', 'status:FINISHED']) {
         const r = await anilist(`{Page(perPage:50){media(type:ANIME,isAdult:false,${f},sort:POPULARITY_DESC){${CAMPOS}}}}`);
         agregar(r.Page.media.map((m: any) => deAnilist(m)));
@@ -100,11 +113,30 @@ export async function cargar(cat: Categoria): Promise<void> {
 
 export async function cargarHistorial(cat: Categoria): Promise<void> {
   try {
-    const h = await pedir(`./data/historial-${cat}.json?v=${Math.floor(Date.now() / 300000)}`);
+    const h = await pedir(`./data/historial-${cat}.json?v=${sello()}`);
     historial.value = { ...historial.value, [cat]: h.t };
   } catch {
     // Sin historial la página funciona igual: solo falta la gráfica.
   }
+}
+
+/** Qué se puede ver aquí y en qué servicio está cada cosa en el país elegido. */
+export function cargarDonde(): void {
+  void pedir(`./data/aqui.json?v=${sello()}`).then((r) => (aqui.value = r)).catch(() => {});
+  effect(() => {
+    const p = pais.value;
+    void pedir(`./data/ver-${p}.json?v=${sello()}`)
+      .catch(() => ({}))
+      .then((r) => p === pais.peek() && (donde.value = r));
+  });
+}
+
+/** Sinopsis en español y reparto de una película o serie. */
+const partes = new Map<string, Promise<Record<string, { s?: string; a?: string[] }>>>();
+export async function detalle(t: { k: string; id: number }): Promise<{ s?: string; a?: string[] } | undefined> {
+  const n = `${t.k}-${t.id % PARTES}`;
+  if (!partes.has(n)) partes.set(n, pedir(`./data/detalle-${n}.json?v=${sello()}`).catch(() => ({})));
+  return (await partes.get(n)!)[t.id];
 }
 
 // ------------------------------------------------------------ lectura continua
@@ -216,7 +248,7 @@ export function iniciarLectura(): void {
   setInterval(leer, 60000);
   setTimeout(leerDrama, 2500);
   setInterval(leerDrama, 7000);
-  setInterval(() => visible() && void Promise.allSettled([cargarArchivo('anime'), cargarArchivo('drama')]), 600000);
+  setInterval(() => visible() && void Promise.allSettled(CATEGORIAS.filter((c) => pedidas.has(c.id)).map((c) => cargarArchivo(c.id))), 600000);
   addEventListener('online', leer);
 }
 
@@ -226,6 +258,10 @@ export async function buscarFuera(cat: Categoria, q: string): Promise<Titulo[]> 
   if (cat === 'anime') {
     const r = await anilist(`query($q:String){Page(perPage:12){media(type:ANIME,isAdult:false,search:$q,sort:SEARCH_MATCH){${CAMPOS}}}}`, { q });
     return r.Page.media.map((m: any) => deAnilist(m, titulos.value.get(`a:${m.id}`)));
+  }
+  if (cat !== 'drama') {
+    const r = await pedir(`${CINEMETA}/catalog/${cat === 'peliculas' ? 'movie' : 'series'}/top/search=${encodeURIComponent(q)}.json`);
+    return (r.metas ?? []).slice(0, 12).map((m: any) => titulos.value.get(claveDe({ k: porId[cat].k, id: idImdb(m.id) })) ?? deCinemeta(m, cat));
   }
   const r = await pedir(`${MDL}/search/q/${encodeURIComponent(q)}`);
   const tipos: Record<string, string> = { 'Chinese Drama': 'CN', 'Taiwanese Drama': 'TW', 'Hong Kong Drama': 'HK' };
@@ -244,10 +280,38 @@ export async function buscarFuera(cat: Categoria, q: string): Promise<Titulo[]> 
       };
     });
 }
-export const esChino = (pais: string) => pais in PAIS_MDL;
+
+// ------------------------------------------------------------ películas y series fuera de los datos
+
+const CINEMETA = 'https://v3-cinemeta.strem.io';
+const idImdb = (tt: string) => Number(tt.replace(/\D/g, ''));
+export const imdbDe = (t: { id: number; imdb?: string }) => t.imdb ?? `tt${String(t.id).padStart(7, '0')}`;
+const GEN: Record<string, string> = { 'Science Fiction': 'Sci-Fi', History: 'Historical', 'Reality-TV': 'Reality' };
+/** Cinemeta da la nota de IMDb pero no los votos, así que estos títulos no entran en la tier list. */
+function deCinemeta(m: any, cat: Categoria): Titulo {
+  const [ini, fin] = (m.year ?? m.releaseInfo ?? '').split(/[–-]/).map((x: string) => x.trim());
+  const estreno: string | null = m.released?.slice(0, 10) ?? (ini || null);
+  const peli = cat === 'peliculas';
+  const futuro = !!estreno && estreno > new Date().toISOString().slice(0, 10);
+  const eps = (m.videos ?? []).filter((v: any) => v.season > 0).length || null;
+  return {
+    k: peli ? 'p' : 's', id: idImdb(m.id), imdb: m.id, t: m.name, img: (m.poster ?? '').replace('/small/', '/medium/'), fondo: m.background, tra: m.trailers?.[0]?.source,
+    est: futuro ? 'proximo' : peli || fin || m.status === 'Ended' ? 'completo' : 'pausa', fmt: peli ? 'Película' : 'Serie', eps: peli ? 1 : eps, emi: null,
+    dur: Number.parseInt(m.runtime, 10) || null, prox: null, ini: estreno, fin: peli ? estreno : fin || null, gen: (m.genres ?? m.genre ?? []).map((g: string) => GEN[g] ?? g),
+    pop: 0, src: m.imdbRating ? { imdb: [Number(m.imdbRating), 0] } : {},
+  };
+}
+/** Ficha de Cinemeta: tráiler, dirección y premios. Si el título no está en los datos, también lo crea. */
+export async function fichaCine(cat: Categoria, id: number): Promise<any> {
+  const { k } = porId[cat];
+  const r = await pedir(`${CINEMETA}/meta/${k === 'p' ? 'movie' : 'series'}/${imdbDe(titulos.value.get(claveDe({ k, id })) ?? { id })}.json`);
+  if (r.meta?.name && !titulos.value.has(claveDe({ k, id }))) agregar([deCinemeta(r.meta, cat)]);
+  return r.meta;
+}
 
 /** Asegura que un título esté en memoria aunque no venga en los datos recolectados. */
 export async function traer(cat: Categoria, id: number, slug?: string): Promise<void> {
   if (cat === 'anime') await refrescarAnime([id]);
+  else if (cat !== 'drama') await fichaCine(cat, id);
   else if (slug) await refrescarDrama(id, slug);
 }

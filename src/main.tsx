@@ -1,19 +1,29 @@
+import { effect } from '@preact/signals';
 import { render } from 'preact';
-import '@fontsource-variable/reddit-sans';
-import '@fontsource/dela-gothic-one/latin-400.css';
+import '@fontsource-variable/anybody/wdth.css';
+import '@fontsource-variable/mona-sans/wght.css';
 import './estilos.css';
 import { App } from './ui/app';
+import { CATEGORIAS } from './categorias';
 import { recibirAniList, sincronizar } from './cuentas';
-import { cargar, cargarHistorial, iniciarLectura } from './datos';
+import { cargar, cargarDonde, cargarHistorial, iniciarLectura } from './datos';
+import { ruta } from './estado';
 import { vigilar } from './lista';
+import { iniciarPista } from './pista';
+import { iniciarPuntero } from './puntero';
 
 sincronizar();
 void recibirAniList();
 render(<App />, document.getElementById('app')!);
+iniciarPista();
+iniciarPuntero();
+cargarDonde();
 
-void Promise.all([cargar('anime'), cargar('drama')]).then(() => {
-  vigilar();
+// Primero lo que se está mirando; las otras categorías llegan después, para la búsqueda y los avisos.
+effect(() => void cargar(ruta.value.cat));
+void cargar(ruta.value.cat).then(async () => {
   iniciarLectura();
-  void cargarHistorial('anime');
-  void cargarHistorial('drama');
+  await Promise.allSettled(CATEGORIAS.map((c) => cargar(c.id)));
+  vigilar();
+  for (const c of CATEGORIAS) void cargarHistorial(c.id);
 });

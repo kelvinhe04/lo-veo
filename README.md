@@ -1,17 +1,20 @@
 # ¿Lo veo?
 
-Tier list de anime y C-dramas con los votos de la gente en vivo, para decidir qué ver: si ya está completo, cuándo sale el próximo episodio, qué opina la gente y por dónde vas tú.
+Tier lists de anime, C-dramas, películas y series con los votos de la gente, para decidir qué ver: si ya está completo, cuándo sale el próximo episodio, dónde verlo gratis y por dónde vas tú.
 
 **[kelvinhe04.github.io/lo-veo](https://kelvinhe04.github.io/lo-veo/)**
 
 ## Qué hace
 
-- **Dos mundos separados**, anime y C-drama, cada uno con su tier list, tabla, calendario y lista personal.
-- **Votos en vivo.** Mientras la página está abierta se vuelven a leer los votos, y un título cambia de tier cuando su nota cruza el corte.
+- **Cuatro categorías separadas**: anime, C-drama, películas y series, cada una con su tier list, tabla, calendario y lista personal.
+- **Votos al día.** En anime y C-drama se vuelven a leer mientras la página está abierta, y un título cambia de tier cuando su nota cruza el corte. En películas y series cambian una vez al día, que es cuando IMDb publica los suyos.
+- **Ver gratis.** Episodios de canales oficiales de YouTube y clásicos de Internet Archive se reproducen dentro de la página. Lo que está gratis en otros servicios (Pluto TV, Plex, ViX, Viki…) lleva enlace directo al título, según el país. Solo entran fuentes con permiso para pasar cada título.
 - **Completo o en emisión.** Cada póster dice si ya terminó o cuánto falta para el próximo episodio. La ficha añade cada cuánto sale y cuándo terminaría.
 - **Avisos.** Notificaciones con la página abierta y archivo `.ics` para que tu calendario te avise aunque esté cerrada.
 - **Progreso.** Episodios vistos, notas y tu propia tier list. Se guarda en el navegador, con copia de seguridad.
 - **Otras cuentas.** Importa de AniList, Kitsu, MyDramaList y MyAnimeList; guarda en AniList lo que marques y exporta para MyAnimeList.
+
+La barra de desplazamiento es un mapa de la tier list, y el puntero lleva al lado la nota de lo que señala. En el pie de la página se puede volver al puntero normal.
 
 ## De dónde salen los datos
 
@@ -21,20 +24,29 @@ Tier list de anime y C-dramas con los votos de la gente en vivo, para decidir qu
 | Kitsu | Segunda opinión de anime | API oficial, cada tres minutos |
 | MyAnimeList | Tercera opinión de anime | [Jikan](https://jikan.moe), cuando está disponible |
 | MyDramaList | Notas, votos, horarios y reseñas de C-dramas | [Kuryana](https://github.com/tbdsux/kuryana), servicio no oficial, un título cada 7 segundos |
-| Bangumi y TVmaze | Segunda opinión de C-dramas | API oficial, una vez al día |
+| Bangumi y TVmaze | Segunda opinión de C-dramas; episodios de series | API oficial, una vez al día o menos |
+| IMDb | Notas y votos de películas y series | [Archivos públicos](https://developer.imdb.com/non-commercial-datasets/) para uso personal y no comercial, una vez al día |
+| JustWatch | Catálogo, imágenes, TMDB, Rotten Tomatoes y dónde se ve cada título en diez países | La API de su propia página, que no está documentada, una vez al día |
+| Wikidata e Internet Archive | Películas de dominio público en Estados Unidos | API oficial, una vez al día |
+| Cinemeta | Tráilers, dirección y títulos que no están en la lista | Al abrir una ficha |
 
 GitHub Actions recolecta todo cada media hora (`tools/recolectar.mjs`), guarda el resultado y una foto diaria de las notas en la rama `datos`, y publica la página.
+
+Las listas de YouTube están en `datos/youtube.json` y se renuevan a mano con `node tools/youtube.mjs`: busca en canales oficiales y descarta las listas que no traen episodios completos.
 
 ## Usarlo en local
 
 ```
 npm install
-npm run datos    # la primera vez tarda unos diez minutos
+npm run datos    # la primera vez tarda unos veinte minutos
 npm run dev
 ```
+
+`node tools/recolectar.mjs anime`, `drama` o `cine` recolectan solo esa parte.
 
 Pruebas en headless, con `npm run build` y `npm run preview` corriendo:
 
 ```
-node pruebas/flujos.mjs
+node pruebas/flujos.mjs              # todas
+node pruebas/flujos.mjs gratis vivo  # algunas
 ```

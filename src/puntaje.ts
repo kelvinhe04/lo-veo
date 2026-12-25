@@ -1,14 +1,20 @@
-import type { Fuente, Tier, Titulo } from './tipos';
+import type { Fuente, K, Tier, Titulo } from './tipos';
 
-// En anime se combinan tres comunidades que califican con una escala parecida. En dramas manda
-// MyDramaList: Bangumi y TVmaze tienen muy pocos votos o usan otra vara, así que solo se muestran.
-const CUENTAN: Record<'a' | 'd', Fuente[]> = { a: ['al', 'kit', 'mal'], d: ['mdl'] };
-const PREVIA = { a: { nota: 7, votos: 150 }, d: { nota: 7.5, votos: 60 } };
-const MINIMO = { a: 60, d: 25 };
+// En anime se combinan tres comunidades que califican con una escala parecida. En las demás manda la más
+// grande (MyDramaList o IMDb): las otras tienen pocos votos, no los publican o usan otra vara, y solo se muestran.
+const CUENTAN: Record<K, Fuente[]> = { a: ['al', 'kit', 'mal'], d: ['mdl'], p: ['imdb'], s: ['imdb'] };
+const PREVIA: Record<K, { nota: number; votos: number }> = {
+  a: { nota: 7, votos: 150 }, d: { nota: 7.5, votos: 60 }, p: { nota: 6.8, votos: 3000 }, s: { nota: 7.4, votos: 1500 },
+};
+export const MINIMO: Record<K, number> = { a: 60, d: 25, p: 800, s: 500 };
+/** La página de la que se guarda una foto diaria de votos. */
+export const PRINCIPAL: Record<K, Fuente> = { a: 'al', d: 'mdl', p: 'imdb', s: 'imdb' };
 
-export const CORTES: Record<'a' | 'd', [Tier, number][]> = {
+export const CORTES: Record<K, [Tier, number][]> = {
   a: [['S', 8.5], ['A', 8.1], ['B', 7.6], ['C', 7], ['D', 0]],
   d: [['S', 8.6], ['A', 8.2], ['B', 7.8], ['C', 7.3], ['D', 0]],
+  p: [['S', 8.4], ['A', 8], ['B', 7.4], ['C', 6.6], ['D', 0]],
+  s: [['S', 8.8], ['A', 8.4], ['B', 7.9], ['C', 7.2], ['D', 0]],
 };
 
 export const votos = (t: Titulo) => CUENTAN[t.k].reduce((s, f) => s + (t.src[f]?.[1] ?? 0), 0);

@@ -1,23 +1,22 @@
 <!doctype html>
-<html lang="es" data-cat="anime" data-tema="auto">
+<html lang="es" data-tema="auto">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>¿Lo veo? Tier list en vivo de anime y C-dramas</title>
-    <meta name="description" content="Tier list de anime y C-dramas con los votos de la gente en vivo: qué está completo, cuándo sale el próximo episodio y por dónde vas." />
+    <title>¿Lo veo? Tier list en vivo de anime, C-dramas, películas y series</title>
+    <meta name="description" content="Tier list de anime, C-dramas, películas y series con los votos de la gente: qué está completo, cuándo sale el próximo episodio y dónde verlo gratis." />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta property="og:title" content="¿Lo veo?" />
-    <meta property="og:description" content="Tier list en vivo de anime y C-dramas, con próximos episodios y tu progreso." />
-    <meta name="theme-color" content="#2b37e0" />
+    <meta property="og:description" content="Tier list de anime, C-dramas, películas y series, con próximos episodios, tu progreso y dónde ver gratis." />
+    <meta name="theme-color" content="#231016" />
     <link rel="icon" href="./icono.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://s4.anilist.co" />
-    <link rel="preconnect" href="https://i.mydramalist.com" />
+    <link rel="preconnect" href="https://images.justwatch.com" />
     <script>
-      // El color de la categoría se pone antes de dibujar, para que no parpadee.
+      // El tema y el puntero se ponen antes de dibujar, para que no parpadeen.
       try {
-        var c = /^#\/?(anime|drama)/.exec(location.hash);
-        document.documentElement.dataset.cat = c ? c[1] : JSON.parse(localStorage.getItem('lo-veo:cat') || '"anime"');
         document.documentElement.dataset.tema = JSON.parse(localStorage.getItem('lo-veo:tema') || '"auto"');
+        document.documentElement.dataset.puntero = localStorage.getItem('lo-veo:puntero') === 'false' ? 'normal' : 'propio';
       } catch (e) {}
     </script>
   </head>

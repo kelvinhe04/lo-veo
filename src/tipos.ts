@@ -1,10 +1,14 @@
-export type Categoria = 'anime' | 'drama';
+/** a: anime, d: C-drama, p: película, s: serie. */
+export type K = 'a' | 'd' | 'p' | 's';
+export type Categoria = 'anime' | 'drama' | 'peliculas' | 'series';
 export type EstadoTitulo = 'emision' | 'completo' | 'proximo' | 'pausa' | 'cancelado';
-export type Fuente = 'al' | 'kit' | 'mal' | 'mdl' | 'bgm' | 'tvm';
+export type Fuente = 'al' | 'kit' | 'mal' | 'mdl' | 'bgm' | 'tvm' | 'imdb' | 'tmdb' | 'rt';
 export type Tier = 'S' | 'A' | 'B' | 'C' | 'D' | '-';
 
 export interface Proximo {
   ep: number;
+  /** Temporada, solo en series. */
+  temp?: number;
   /** Último episodio cuando salen varios a la vez. */
   hasta?: number;
   /** Segundos UTC. */
@@ -14,7 +18,7 @@ export interface Proximo {
 }
 
 export interface Titulo {
-  k: 'a' | 'd';
+  k: K;
   id: number;
   slug?: string;
   mal?: number;
@@ -25,9 +29,15 @@ export interface Titulo {
   t: string;
   t2?: string;
   img: string;
+  /** Imagen ancha. */
+  fondo?: string;
+  /** Tráiler en YouTube. */
+  tra?: string;
   est: EstadoTitulo;
   fmt?: string;
   eps: number | null;
+  /** Temporadas. */
+  nt?: number;
   /** Episodios ya emitidos. */
   emi?: number | null;
   dur: number | null;
@@ -50,7 +60,7 @@ export interface Titulo {
 export type EstadoLista = 'viendo' | 'pendiente' | 'completado' | 'pausado' | 'abandonado';
 
 export interface Entrada {
-  /** "a:21" o "d:729705" */
+  /** "a:21", "d:729705", "p:111161" o "s:944947" */
   clave: string;
   estado: EstadoLista;
   progreso: number;
@@ -63,4 +73,28 @@ export interface Entrada {
   eps: number | null;
   slug?: string;
   mal?: number;
+}
+
+/** Un video que se puede ver dentro de la página: una lista oficial de YouTube o una película de Internet Archive. */
+export interface Aqui {
+  /** Lista de YouTube. */
+  l?: string;
+  /** Canal que la publica. */
+  c?: string;
+  /** Episodios completos que tiene. */
+  n?: number;
+  /** Países donde se puede ver, o "*". */
+  p?: string;
+  /** Idioma de los subtítulos o del doblaje. */
+  i?: string;
+  /** 1 si está doblada. */
+  d?: 1;
+  /** Identificador en Internet Archive y archivo de video dentro de él. */
+  ia?: string;
+  v?: string;
+}
+/** Dónde está un título en un país: g = gratis [servicio, enlace], s = con suscripción. */
+export interface Donde {
+  g?: [string, string][];
+  s?: string[];
 }

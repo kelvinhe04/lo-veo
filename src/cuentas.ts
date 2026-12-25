@@ -1,5 +1,6 @@
+import { PAIS_MDL } from './comun';
 import { signal } from '@preact/signals';
-import { MDL, anilist, esChino, pedir } from './datos';
+import { MDL, anilist, pedir } from './datos';
 import { avisar, guardarLocal, leerLocal, titulos } from './estado';
 import { descargar, escucharCambios, lista, mezclar } from './lista';
 import type { Entrada, EstadoLista } from './tipos';
@@ -225,7 +226,7 @@ export async function importarMdl(usuario: string): Promise<string> {
     const estado = DE_MDL[nombre.toLowerCase().replace(/[\s-]+/g, '_')];
     if (!estado) continue;
     for (const i of l.items) {
-      if (!esChino(i.country) || i.type !== 'Drama') {
+      if (!(i.country in PAIS_MDL) || i.type !== 'Drama') {
         otras++;
         continue;
       }

@@ -4,15 +4,16 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 const BASE = process.env.URL_BASE ?? 'http://localhost:4173/';
-const nav = await chromium.launch({ headless: true, channel: 'chrome' });
+const nav = await chromium.launch({ headless: true, channel: 'chrome', args: ['--mute-audio'], ignoreDefaultArgs: ['--hide-scrollbars'] });
 let mal = 0;
 const ok = (n, c, x = '') => (console.log(c ? 'bien ' : 'MAL  ', n, x), c || mal++);
 async function abrir(ruta) {
   const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 }, locale: 'es-PA', timezoneId: 'America/Panama', acceptDownloads: true });
   const p = await ctx.newPage();
-  p.on('pageerror', (e) => ok('sin errores de página', false, e.message));
+  // Los de un reproductor ajeno no son nuestros.
+  p.on('pageerror', (e) => (e.stack ?? '').includes(BASE) && ok('sin errores de página', false, e.message));
   await p.goto(BASE + ruta);
-  await p.waitForSelector('.tier .poster:not(.hueso), .calendario, .tabla, .vacio, .milista', { timeout: 20000 });
+  await p.waitForSelector('.tier .poster:not(.hueso), .calendario, .tabla, .vacio, .milista, .servicio', { timeout: 20000 });
   return p;
 }
 const lista = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('lo-veo:lista') ?? '{}'));
@@ -90,26 +91,108 @@ const pruebas = {
     ok('importa el XML de MyAnimeList', /^30 títulos agregados/.test(await q.locator('.mensaje p').innerText()), await q.locator('.mensaje p').innerText());
   },
   async vistas() {
-    for (const cat of ['anime', 'drama']) {
+    const buscar = { anime: 'cowboy bebop', drama: 'hidden love', peliculas: 'juegos del hambre', series: 'breaking bad' };
+    await Promise.all(Object.keys(buscar).map(async (cat) => {
       const p = await abrir(`#/${cat}`);
       const letras = await p.locator('.tier h2').allInnerTexts();
       const n = await p.locator('.poster').count();
       ok(`${cat}: tiers`, n > 40, `${letras.join(' ')} / ${n} pósters`);
       await p.getByRole('link', { name: 'Tabla' }).click();
       await p.locator('.tabla tbody tr').first().waitFor();
-      await p.getByRole('button', { name: 'Próximo episodio' }).click();
-      ok(`${cat}: tabla por próximo episodio`, /Ep|Estreno/.test(await p.locator('.tabla tbody tr .c-prox').first().innerText()), (await p.locator('.tabla tbody tr').first().innerText()).replace(/\s+/g, ' '));
+      await p.getByRole('button', { name: cat === 'peliculas' ? 'Estreno' : 'Próximo episodio' }).click();
+      if (cat === 'peliculas') await p.getByRole('button', { name: 'Por estrenar' }).click();
+      ok(`${cat}: tabla por próximo episodio`, /Ep|Estreno|T\d+ E\d+/.test(await p.locator('.tabla tbody tr .c-prox').first().innerText()), (await p.locator('.tabla tbody tr').first().innerText()).replace(/\s+/g, ' '));
       await p.getByRole('link', { name: 'Calendario' }).click();
       await p.locator('.calendario li').first().waitFor();
-      ok(`${cat}: calendario`, (await p.locator('.calendario section').count()) >= 5, (await p.locator('.calendario h2').allInnerTexts()).join(' | '));
-      await p.fill('.buscador input', cat === 'anime' ? 'cowboy bebop' : 'hidden love');
+      ok(`${cat}: calendario`, (await p.locator('.calendario section').count()) >= 3, (await p.locator('.calendario h2').allInnerTexts()).join(' | '));
+      await p.fill('.buscador input', buscar[cat]);
       await p.locator('.resultados a').first().waitFor({ timeout: 15000 });
       await p.waitForTimeout(3500);
       ok(`${cat}: buscador`, true, (await p.locator('.resultados b').allInnerTexts()).join(' | '));
       await p.locator('.resultados a').first().click();
       await p.locator('.ficha .sinopsis').waitFor({ timeout: 20000 });
       ok(`${cat}: ficha con sinopsis`, true, (await p.locator('.ficha .veredicto').innerText()).replace(/\s+/g, ' '));
-    }
+    }));
+  },
+  // Los videos se reproducen de verdad: se espera a que avance el reloj del reproductor.
+  async gratis() {
+    const leer = async (n) => (await fetch(`${BASE}data/${n}.json`)).json();
+    const videos = await leer('aqui');
+    const completas = async (cat, k) => {
+      const hay = new Map((await leer(cat)).titulos.filter((t) => t.est !== 'proximo').map((t) => [`${k}:${t.id}`, t.est === 'emision' ? (t.emi ?? t.eps) : t.eps]));
+      return Object.entries(videos).filter(([c, l]) => hay.has(c) && l.some((x) => x.ia || ((x.p === '*' || x.p.split(' ').includes('PA')) && (!x.n || !hay.get(c) || x.n >= hay.get(c) * 0.9)))).length;
+    };
+    await Promise.all([['anime', 'a'], ['drama', 'd'], ['peliculas', 'p']].map(async ([cat, k]) => {
+      const p = await abrir(`#/${cat}/gratis`);
+      const esperadas = await completas(cat, k);
+      const grupos = (await p.locator('.servicio h2').allInnerTexts()).join(', ');
+      ok(`${cat}: ver gratis`, grupos.startsWith('Aquí mismo') && (await p.locator('.servicio').first().innerText()).includes(`${esperadas} títulos`), `${grupos} (${esperadas} aquí mismo)`);
+      await p.locator('.servicio .poster').first().click();
+      await p.locator('.videos button').first().click();
+      const cuadro = p.locator('.pantalla :is(iframe, video)');
+      await cuadro.waitFor();
+      let seg = 0;
+      for (let i = 0; i < 24 && seg < 1; i++) {
+        await p.waitForTimeout(1500);
+        for (const f of p.frames()) seg = Math.max(seg, await f.evaluate(() => {
+          const v = [];
+          const ver = (r) => { for (const e of r.querySelectorAll('*')) { if (e.tagName === 'VIDEO') v.push(e.currentTime); if (e.shadowRoot) ver(e.shadowRoot); } };
+          ver(document);
+          return Math.max(0, ...v);
+        }).catch(() => 0));
+      }
+      if (cat === 'peliculas') {
+        await p.evaluate(() => (document.querySelector('.pantalla video').currentTime = 600));
+        const anotado = await p.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('lo-veo:minutos') ?? '{}'))[0] >= 600, null, { timeout: 25000 }).then(() => true, () => false);
+        ok('recuerda el minuto de la película', anotado);
+      }
+      ok(`${cat}: el video corre dentro de la página`, seg >= 1, `${await p.locator('.ficha h2').innerText()}, segundo ${seg.toFixed(1)}, ${await cuadro.getAttribute('src')}`);
+    }));
+    const p = await abrir('#/drama/gratis');
+    const antes = await p.locator('.servicio h2').allInnerTexts();
+    await p.locator('.pais select').first().selectOption('MX');
+    await p.waitForTimeout(1500);
+    const luego = await p.locator('.servicio h2').allInnerTexts();
+    ok('cambiar de país cambia los servicios', luego.length > 0 && (await p.evaluate(() => localStorage.getItem('lo-veo:pais')))?.includes('MX'), `${antes} -> ${luego}`);
+    await p.goto(`${BASE}#/peliculas`);
+    await p.waitForSelector('.tier .poster:not(.hueso)');
+    const todas = await p.locator('.poster').count();
+    await p.getByLabel(/Gratis en/).check();
+    const pocas = await p.locator('.poster').count();
+    ok('filtro gratis', pocas > 0 && pocas < todas && (await p.locator('.poster .gratis').count()) === pocas, `${pocas} de ${todas}`);
+  },
+  async puntero() {
+    const p = await abrir('#/peliculas');
+    ok('puntero propio', /url\("data:image\/svg/.test(await p.evaluate(() => getComputedStyle(document.body).cursor)));
+    const poster = p.locator('.tS .poster').first();
+    await poster.scrollIntoViewIfNeeded();
+    const c = await poster.boundingBox();
+    await p.mouse.move(c.x + 40, c.y + 60, { steps: 3 });
+    await p.waitForTimeout(300);
+    ok('la nota acompaña al puntero', /^S\s*\d\.\d$/.test(await p.locator('.disco.visible').innerText()), (await p.locator('.disco').innerText()).replace(/\s+/g, ' '));
+    const calor = () => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--calor').trim());
+    const arriba = await calor();
+    await p.locator('.tB h2').scrollIntoViewIfNeeded();
+    await p.evaluate(() => scrollTo(0, document.querySelector('.tB').offsetTop - 60));
+    await p.waitForTimeout(400);
+    ok('la barra cambia con el tier', (await calor()) !== arriba && (await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pista'))).includes('gradient'), `${arriba} -> ${await calor()}`);
+    await p.getByRole('button', { name: /puntero/i }).click();
+    ok('se puede volver al puntero normal', !/url\(/.test(await p.evaluate(() => getComputedStyle(document.body).cursor)));
+  },
+  async peliculas() {
+    const p = await abrir('#/peliculas/t/111161');
+    await p.locator('.ficha .sinopsis').waitFor({ timeout: 20000 });
+    await p.locator('.ficha').getByRole('button', { name: 'Ya la vi' }).click();
+    ok('marca una película como vista', Object.values(await lista(p))[0]?.estado === 'completado', JSON.stringify(Object.values(await lista(p))[0]));
+    ok('sin contador de episodios', (await p.locator('.ficha').getByRole('button', { name: 'Sumar un episodio' }).count()) === 0);
+    await p.keyboard.press('Escape');
+    await p.getByRole('link', { name: /Mi lista/ }).click();
+    await p.locator('.milista li').first().waitFor({ timeout: 5000 }).catch(() => {});
+    ok('la película está en Mi lista', (await p.locator('.milista li').count()) === 1, (await p.locator('.segmentos').innerText()).replace(/\s+/g, ' '));
+    const q = await abrir('#/series/t/903747');
+    await q.locator('.ficha .sinopsis').waitFor({ timeout: 20000 });
+    ok('enlace directo con sinopsis en español', (await q.locator('.sinopsis').getAttribute('lang')) === 'es' && (await q.locator('.parecidos li').count()) > 3, (await q.locator('.parecidos li').allInnerTexts()).join(', '));
+    ok('serie con sus notas', /IMDb/.test(await q.locator('.calificaciones').innerText()), (await q.locator('.calificaciones').innerText()).replace(/\s+/g, ' ').slice(0, 160));
   },
   // Lo que sigue usa respuestas simuladas: votos que cambian, un episodio que sale y una cuenta de AniList conectada.
   async vivo() {
@@ -175,9 +258,10 @@ const pruebas = {
     ok('envía un solo cambio a AniList', enviados.length === 1 && enviados[0].p === 7 && enviados[0].s === 'CURRENT' && enviados[0].auth === 'Bearer llave-de-prueba', JSON.stringify(enviados));
   },
 };
-const cual = process.argv[2];
+// node pruebas/flujos.mjs [nombre...]: las que se nombren, o todas.
+const cuales = process.argv.slice(2);
 for (const [n, f] of Object.entries(pruebas)) {
-  if (cual && n !== cual) continue;
+  if (cuales.length && !cuales.includes(n)) continue;
   await f().catch((e) => ok(n, false, e.message.split('\n').slice(0, 3).join(' ')));
 }
 await nav.close();
