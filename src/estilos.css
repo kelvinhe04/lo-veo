@@ -16,9 +16,9 @@
   --raya: light-dark(#d6bfc7, #55303a);
   --s: light-dark(#a30b31, #ffeaa6);
   --a: light-dark(#c4321d, #ffbe4a);
-  --b: light-dark(#b65a08, #ff9142);
-  --c: light-dark(#8f6a1c, #f2694f);
-  --d: light-dark(#836f6c, #c4696f);
+  --b: light-dark(#a04e05, #ff9142);
+  --c: light-dark(#7d5c14, #f2694f);
+  --d: light-dark(#74615e, #cf777c);
   --boton: light-dark(#a30b31, #ffbe4a);
   --sobre-boton: light-dark(#ffffff, #2d0e19);
   --calor: var(--s);
