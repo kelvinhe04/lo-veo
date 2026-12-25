@@ -81,6 +81,8 @@ function Fila({ e }: { e: Entrada }) {
   const s = minuto.value;
   const nuevos = sinVer(e, titulos.value.get(e.clave));
   const total = t.eps ?? e.eps;
+  // Las series sin final anunciado miden el avance contra lo que ya salió.
+  const escala = total ?? t.emi;
   return (
     <li>
       <a class="quien" href={enlaceTitulo(t)}>
@@ -98,10 +100,10 @@ function Fila({ e }: { e: Entrada }) {
       </a>
       <div class="paso">
         <div class="barra">
-          {t.emi && total ? <i class="salidos" style={{ width: `${(t.emi / total) * 100}%` }} /> : null}
-          <i style={{ width: `${total ? Math.min(100, (e.progreso / total) * 100) : 0}%` }} />
+          {t.emi && escala ? <i class="salidos" style={{ width: `${(t.emi / escala) * 100}%` }} /> : null}
+          <i style={{ width: `${escala ? Math.min(100, (e.progreso / escala) * 100) : 0}%` }} />
         </div>
-        <span>{e.progreso} de {total ?? '?'}</span>
+        <span>{e.progreso} de {total ?? (t.emi ? `${t.emi} emitidos` : '?')}</span>
         <button class="redondo" aria-label={`Quitar un episodio visto de ${t.t}`} disabled={e.progreso === 0} onClick={() => anotar(t, { progreso: e.progreso - 1 })}>
           <Icono n="menos" />
         </button>

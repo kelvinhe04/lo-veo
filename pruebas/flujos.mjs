@@ -72,7 +72,9 @@ const pruebas = {
     const [mas, igual, sin] = [/^(\d+)/, /y (\d+) actualizados/, /(\d+) no se encontraron/].map((x) => Number(x.exec(k)?.[1] ?? 0));
     const total = await p.evaluate(async () => (await (await fetch('https://kitsu.io/api/edge/library-entries?filter[userId]=1&filter[kind]=anime&page[limit]=1')).json()).meta.count);
     ok('importa de Kitsu', mas + igual + sin <= total && mas > 0 && igual > 0, `${k} (Kitsu dice ${total}; los demás ya estaban igual)`);
-    const m = await probar('u-mdl', process.env.USUARIO_MDL ?? 'Me_Tanvi222');
+    // Cualquiera que haya reseñado un drama tiene lista pública: se toma el primero que salga.
+    const deMdl = await p.evaluate(async () => (await (await fetch('https://kuryana.tbdh.app/v2/dramas/729705-hidden-love/reviews')).json()).data.reviews[0].reviewer.slug);
+    const m = await probar('u-mdl', deMdl);
     ok('importa de MyDramaList', Number(/^(\d+)/.exec(m)?.[1]) > 5, m);
     const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Exportar para MyAnimeList' }).click()]);
     const xml = await readFile(await d.path(), 'utf8');
