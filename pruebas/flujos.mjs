@@ -126,13 +126,35 @@ const pruebas = {
       for (const fin = Date.now() + ms; Date.now() < fin; await p.waitForTimeout(300)) if (f(await estado(p))) return true;
       return false;
     };
+    // Botones y títulos que YouTube tiene a la vista encima del video.
+    const botones = (p) => p.frames().find((x) => /youtube/.test(x.url())).evaluate(() => [...document.querySelectorAll('button,[class*=VideoTitle],.ytp-title')].filter((e) => {
+      const b = e.getBoundingClientRect();
+      let o = b.width > 8 && b.height > 8 && !/Mostrar controles/.test(e.ariaLabel) ? 1 : 0;
+      for (let x = e; x && o; x = x.parentElement) { const s = getComputedStyle(x); o *= s.visibility === 'hidden' ? 0 : Number(s.opacity); }
+      return o > 0.1;
+    }).length);
+    // Compara cada pocas milésimas lo que suena con lo que se ve.
+    const desfase = async (p, ms) => {
+      let suelto = 0;
+      let juntos = false;
+      for (const fin = Date.now() + ms; Date.now() < fin; await p.waitForTimeout(25)) {
+        const [v, o] = await Promise.all([
+          p.frames().find((x) => /youtube/.test(x.url()))?.evaluate(() => { const v = document.querySelector('video'); return !!v && !v.paused && !v.muted; }).catch(() => false),
+          p.locator('.fondo-video').evaluate((e) => (e.classList.contains('asoma') ? 1 : 0)).catch(() => 0),
+        ]);
+        if (v && !o) suelto++;
+        if (v && o) juntos = true;
+      }
+      return { bien: juntos && suelto <= 2, suelto };
+    };
     await Promise.all(['anime', 'drama', 'peliculas', 'series'].map(async (cat) => {
       const p = await abrir(`#/${cat}`);
       const corre = await hasta(p, (e) => e.corre && e.mudo && e.seg > 0.5);
       ok(`${cat}: el tráiler arranca solo y sin sonido`, corre, `${await p.locator('.pregunta h2').innerText()} ${(await estado(p)).id.slice(0, 70)}`);
       const asoma = await p.waitForSelector('.fondo-video.asoma', { timeout: 12000 }).then(() => true, () => false);
-      const limpio = await p.frames().find((x) => /youtube/.test(x.url()))?.evaluate(() => !!document.querySelector('.html5-video-player.ytp-autohide'));
-      ok(`${cat}: se asoma ya sin los botones de YouTube`, asoma && limpio);
+      const a = await botones(p);
+      await p.waitForTimeout(1500);
+      ok(`${cat}: se asoma ya sin los botones de YouTube`, asoma && a === 0 && (await botones(p)) === 0, `${a} a la vista`);
       const m = await p.evaluate(() => {
         const r = (s) => document.querySelector(s).getBoundingClientRect();
         const [c, v, g] = [r('.cartel'), r('.fondo-video iframe'), r('.pestanas')];
@@ -150,11 +172,14 @@ const pruebas = {
     ok('pone el sonido', await hasta(p, (e) => e.corre && !e.mudo, 6000));
     const primero = (await estado(p)).id;
     await p.getByRole('button', { name: 'Otra sugerencia' }).click();
+    const junto = await desfase(p, 9000);
+    ok('el sonido entra a la vez que la imagen', junto.bien, `${junto.suelto} muestras con sonido y sin imagen`);
     ok('otra sugerencia cambia el tráiler y sigue con sonido', await hasta(p, (e) => e.id !== primero && e.corre && !e.mudo && e.seg > 0.5));
     await p.locator('.pregunta').getByRole('link', { name: 'Abrir la ficha' }).click();
     ok('se pausa detrás de una ficha', await hasta(p, (e) => !e.corre, 6000));
     await p.keyboard.press('Escape');
-    ok('sigue al cerrarla', await hasta(p, (e) => e.corre, 8000));
+    const vuelta = await desfase(p, 6000);
+    ok('sigue al cerrarla, con imagen y sonido juntos', vuelta.bien && (await hasta(p, (e) => e.corre, 2000)), `${vuelta.suelto} muestras con sonido y sin imagen`);
     await p.evaluate(() => scrollTo(0, 2500));
     ok('se pausa al bajar', await hasta(p, (e) => !e.corre, 6000));
     await p.evaluate(() => scrollTo(0, 0));

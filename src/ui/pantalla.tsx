@@ -6,7 +6,7 @@ import { Icono } from './piezas';
 
 const YT = 'https://www.youtube-nocookie.com';
 /** Lo que tarda YouTube en esconder su título y sus botones cada vez que un video arranca. */
-const ASOMO = 3600;
+const ASOMO = 4500;
 
 /** Videos que YouTube no quiso reproducir aquí: la portada se queda con la imagen. */
 export const rotos = signal<ReadonlySet<string>>(new Set());
@@ -61,7 +61,11 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
   const cuadro = useSignal<[number, number]>([1, 1]);
 
   const orden = (func: string, ...args: unknown[]) => marco.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), YT);
-  const andar = (si: boolean) => orden(si ? 'playVideo' : 'pauseVideo');
+  const andar = (si: boolean) => {
+    // Nada suena mientras no se ve: el sonido vuelve cuando el video se asoma.
+    if (!asoma.peek()) orden('mute');
+    orden(si ? 'playVideo' : 'pauseVideo');
+  };
 
   useEffect(() => {
     const o = new IntersectionObserver(([e]) => (aLaVista.value = e.intersectionRatio >= 0.5), { threshold: [0, 0.5, 1] });
@@ -79,10 +83,17 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
 
     let reloj = 0;
     let duracion = 0;
+    // Corre escondido y mudo mientras YouTube quita sus botones, y el sonido entra a la vez que la imagen. No conviene
+    // devolverlo al inicio al asomarse: cada salto vuelve a sacar los botones.
     const asomar = () => {
       clearTimeout(reloj);
       asoma.value = false;
-      reloj = window.setTimeout(() => (asoma.value = corre.value), ASOMO);
+      orden('mute');
+      reloj = window.setTimeout(() => {
+        if (!corre.value) return;
+        if (conSonido.value) orden('unMute');
+        asoma.value = true;
+      }, ASOMO);
     };
     const oir = (e: MessageEvent) => {
       if (e.origin !== YT || e.source !== marco.current?.contentWindow) return;
@@ -90,7 +101,6 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
       if (!oye.value) {
         oye.value = true;
         orden('addEventListener', 'onError');
-        if (conSonido.value) orden('unMute');
       }
       if (m.event === 'onError') rotos.value = new Set([...rotos.value, video]);
       const i = m.info ?? {};
@@ -139,6 +149,10 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
     automatico.value = !automatico.value;
     guardarLocal('trailer', automatico.value);
   };
+  const sonar = () => {
+    conSonido.value = !conSonido.value;
+    if (asoma.value) orden(conSonido.value ? 'unMute' : 'mute');
+  };
   const [ancho, alto] = cuadro.value;
   return (
     <>
@@ -148,7 +162,7 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
       <p class="mandos">
         <button class="redondo" aria-label={automatico.value ? 'Pausar tráiler' : 'Reproducir tráiler'} title={automatico.value ? 'Pausar' : 'Reproducir tráiler'} onClick={alternar}><Icono n={automatico.value ? 'pausa' : 'ver'} /></button>
         {automatico.value && (
-          <button class="redondo" aria-label={conSonido.value ? 'Quitar sonido' : 'Poner sonido'} title={conSonido.value ? 'Quitar sonido' : 'Poner sonido'} onClick={() => orden((conSonido.value = !conSonido.value) ? 'unMute' : 'mute')}>
+          <button class="redondo" aria-label={conSonido.value ? 'Quitar sonido' : 'Poner sonido'} title={conSonido.value ? 'Quitar sonido' : 'Poner sonido'} onClick={sonar}>
             <Icono n={conSonido.value ? 'sonido' : 'mudo'} />
           </button>
         )}
