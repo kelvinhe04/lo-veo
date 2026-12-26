@@ -97,3 +97,33 @@ export function deMdl(t, f) {
   if (f.rating) t.src.mdl = [f.rating, f.scored_by ?? 0];
   return t;
 }
+
+// El catálogo largo de películas y series viaja en filas cortas, sin nombres de campo: son decenas de miles.
+const JW = 'https://images.justwatch.com/poster/';
+const ESTADOS = ['completo', 'pausa', 'emision'];
+const idTexto = (id) => `tt${String(id).padStart(7, '0')}`;
+
+export function aFila(t, generos) {
+  const f = [
+    t.id, t.t, t.t2 ?? 0, Number(t.ini) || 0, t.dur ?? 0, t.gen.map((g) => generos.indexOf(g)), t.org ?? 0, Math.round(t.src.imdb[0] * 10), t.src.imdb[1],
+    Number(/justwatch\.com\/poster\/(\d+)/.exec(t.img ?? '')?.[1]) || 0,
+    ...(t.k === 's' ? [Number(t.fin) || 0, t.eps ?? 0, t.nt ?? 0, ESTADOS.indexOf(t.est), t.prox ?? 0, t.net ?? 0] : []),
+  ];
+  while (f.at(-1) === 0) f.pop();
+  return f;
+}
+
+export function deFila(f, k, generos) {
+  const [id, t, t2, ini, dur, gen, org, nota, votos, img, fin, eps, nt, est, prox, net] = f;
+  const peli = k === 'p';
+  const estado = peli ? 'completo' : ESTADOS[est ?? 0];
+  return {
+    k, id, t, t2: t2 || undefined,
+    img: img ? `${JW}${img}/s332/x.webp` : `https://images.metahub.space/poster/medium/${idTexto(id)}/img`,
+    // Sin imagen de JustWatch es que tampoco se sabe dónde se ve.
+    ...(img ? {} : { sinDonde: 1 }),
+    est: estado, fmt: peli ? 'Película' : 'Serie', eps: peli ? 1 : eps || null, nt: nt || undefined, emi: estado === 'completo' ? eps || null : null,
+    dur: dur || null, prox: prox || null, ini: ini ? String(ini) : null, fin: peli ? (ini ? String(ini) : null) : fin ? String(fin) : null,
+    org: org || undefined, gen: (gen || []).map((g) => generos[g]), net: net || undefined, pop: votos, src: { imdb: [nota / 10, votos] },
+  };
+}

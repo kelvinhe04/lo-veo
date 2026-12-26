@@ -44,6 +44,14 @@ export async function json(url, opciones = {}, intentos = 3) {
   }
 }
 
+/** TVmaze acepta 20 consultas cada 10 segundos, y varias partes le preguntan a la vez: todas pasan por esta fila. */
+let turnoTv = 0;
+export async function tvmaze(ruta, opciones) {
+  turnoTv = Math.max(turnoTv + 520, Date.now());
+  await espera(turnoTv - Date.now());
+  return json(`https://api.tvmaze.com/${ruta}`, opciones);
+}
+
 /** Recorre una lista con varias peticiones a la vez; un fallo suelto no detiene al resto. */
 export async function enParalelo(lista, n, tarea) {
   let i = 0;

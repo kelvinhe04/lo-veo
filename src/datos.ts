@@ -1,6 +1,6 @@
 import { effect, signal } from '@preact/signals';
 import { CATEGORIAS, porId } from './categorias';
-import { CAMPOS, PARTES, deAnilist, deMdl } from './comun';
+import { CAMPOS, PARTES, deAnilist, deFila, deMdl } from './comun';
 import { aqui, claveDe, carga, donde, generado, historial, pais, ruta, titulos } from './estado';
 import { votos } from './puntaje';
 import type { Categoria, Titulo } from './tipos';
@@ -90,13 +90,37 @@ async function cargarArchivo(cat: Categoria): Promise<void> {
   generado.value = { ...generado.value, [cat]: d.gen };
 }
 
-/** El resto del catálogo de anime: miles de títulos que llegan cuando lo primero ya está en pantalla. */
-async function cargarResto(): Promise<void> {
+/** El resto del catálogo: decenas de miles de títulos que llegan cuando lo primero ya está en pantalla. */
+async function cargarResto(cat: Categoria): Promise<void> {
   await espera(2000);
-  const d = await pedir(`./data/anime-mas.json?v=${Math.floor(Date.now() / 3600000)}`, {}, 60000);
-  const vacio = { eps: null, dur: null, prox: null, ini: null, fin: null, gen: [], pop: 0 };
-  agregar(d.titulos.filter((t: Titulo) => !titulos.value.has(claveDe(t))).map((t: Titulo) => ({ ...vacio, ...t })));
+  const traerParte = (n: string) => pedir(`./data/${cat}-mas${n}.json?v=${Math.floor(Date.now() / 3600000)}`, {}, 90000);
+  const l: Titulo[] = [];
+  if (cat === 'anime' || cat === 'drama') {
+    const vacio = { eps: null, dur: null, prox: null, ini: null, fin: null, gen: [], pop: 0 };
+    const anchas = await fondos!;
+    for (const t of (await traerParte('')).titulos) l.push({ ...vacio, ...t, fondo: t.fondo ?? anchas[claveDe(t)] });
+  } else {
+    const { k } = porId[cat];
+    const primera = await traerParte('-0');
+    const otras = await Promise.all(Array.from({ length: primera.partes - 1 }, (_, i) => traerParte(`-${i + 1}`)));
+    for (const d of [primera, ...otras]) {
+      for (const f of d.filas) l.push(deFila(f, k as 'p' | 's', d.generos));
+      // Entre parte y parte se suelta el navegador, para que la página siga respondiendo.
+      await espera(0);
+    }
+  }
+  const nuevos: Titulo[] = [];
+  for (const t of l) {
+    const ya = titulos.value.get(claveDe(t));
+    // Lo que se abrió por un enlace antes de que llegara esto puede estar sin sus votos.
+    if (!ya) nuevos.push(t);
+    else if (!votos(ya) && votos(t)) nuevos.push({ ...t, fondo: ya.fondo, tra: ya.tra });
+  }
+  agregar(nuevos);
+  completas.value = new Set([...completas.value, cat]);
 }
+/** Categorías que ya tienen su catálogo entero en la página. */
+export const completas = signal<ReadonlySet<Categoria>>(new Set());
 
 const pedidas = new Map<Categoria, Promise<void>>();
 /** Trae una categoría la primera vez que hace falta. */
@@ -110,7 +134,7 @@ async function traerCategoria(cat: Categoria): Promise<void> {
     await cargarArchivo(cat);
     carga.value = { ...carga.value, [cat]: 'lista' };
     // Sin este archivo la lista funciona igual, solo que más corta.
-    if (cat === 'anime') void cargarResto().catch(() => {});
+    void cargarResto(cat).catch(() => {});
   } catch {
     // Sin archivo todavía hay anime: AniList responde directo al navegador.
     try {

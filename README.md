@@ -7,7 +7,7 @@ Tier lists de anime, C-dramas, películas y series con los votos de la gente, pa
 ## Qué hace
 
 - **Cuatro categorías separadas**: anime, C-drama, películas y series, cada una con su tier list, tabla, calendario y lista personal.
-- **Catálogo completo de anime.** Todo lo que más de mil personas tienen en su lista de AniList, unos diez mil títulos con sus películas y especiales. Lo que no está ahí se encuentra igual desde el buscador. Dentro de cada tier van primero los más conocidos, y se puede cambiar a la mejor nota primero.
+- **Catálogos completos.** En anime, todo lo que más de mil personas tienen en su lista de AniList. En películas y series, todo lo que tiene en IMDb los votos que hacen falta para una nota (800 y 500). En C-drama, todo lo chino, taiwanés y de Hong Kong que hay en MyDramaList desde 1970. Lo que no llega a eso se encuentra igual desde el buscador. Dentro de cada tier van primero los más conocidos, y se puede cambiar a la mejor nota primero.
 - **Votos al día.** En anime y C-drama se vuelven a leer mientras la página está abierta, y un título cambia de tier cuando su nota cruza el corte. En películas y series cambian una vez al día, que es cuando IMDb publica los suyos.
 - **Tráiler en la portada.** La sugerencia trae su tráiler a pantalla completa detrás del título, sin sonido y con botones para pausarlo y ponerle sonido. Se asoma cuando YouTube esconde sus controles, se agranda para dejar fuera las franjas negras y se detiene cuando no está a la vista. Las reglas de YouTube piden no poner nada encima de su reproductor; si un tráiler falla pasa a otra sugerencia, y si YouTube los bloquea todos queda la imagen.
 - **Ver gratis.** Episodios de canales oficiales de YouTube y clásicos de Internet Archive se reproducen dentro de la página. Lo que está gratis en otros servicios (Pluto TV, Plex, ViX, Viki…) lleva enlace directo al título, según el país. Solo entran fuentes con permiso para pasar cada título.
@@ -27,13 +27,16 @@ La barra de desplazamiento es un mapa de la tier list, y el puntero lleva al lad
 | MyAnimeList | Tercera opinión de anime | [Jikan](https://jikan.moe), cuando está disponible |
 | MyDramaList | Notas, votos, horarios y reseñas de C-dramas | [Kuryana](https://github.com/tbdsux/kuryana), servicio no oficial, un título cada 7 segundos |
 | Bangumi y TVmaze | Segunda opinión de C-dramas; episodios de series | API oficial, una vez al día o menos |
-| IMDb | Notas y votos de películas y series | [Archivos públicos](https://developer.imdb.com/non-commercial-datasets/) para uso personal y no comercial, una vez al día |
+| IMDb | Catálogo completo, notas y votos de películas y series | [Archivos públicos](https://developer.imdb.com/non-commercial-datasets/) para uso personal y no comercial, una vez al día |
 | JustWatch | Catálogo, imágenes, TMDB, Rotten Tomatoes y dónde se ve cada título en diez países | La API de su propia página, que no está documentada, una vez al día |
 | Cinemeta y YouTube | Tráilers de la portada, comprobando que se puedan ver fuera de YouTube | API pública y página de inserción, una vez al mes por título |
+| Wikidata | País y título en español de lo que JustWatch no trae | API oficial, solo por los títulos nuevos |
 | Wikidata e Internet Archive | Películas de dominio público en Estados Unidos | API oficial, una vez al día |
 | Cinemeta | Tráilers, dirección y títulos que no están en la lista | Al abrir una ficha |
 
 GitHub Actions recolecta todo cada media hora (`tools/recolectar.mjs`), guarda el resultado y una foto diaria de las notas en la rama `datos`, y publica la página.
+
+Cada categoría tiene dos partes. La primera (`anime.json`, `peliculas.json`…) es lo que se ve al entrar y se revisa seguido. La segunda (`anime-mas.json`, `peliculas-mas-0.json`…) es el resto del catálogo: la página la trae dos segundos después y se renueva por turnos. Los votos de cada drama solo están en su ficha, y MyDramaList se lee a través de un servicio pequeño, así que un drama poco conocido puede tardar unas horas en pasar de «Sin votos suficientes» a su tier.
 
 Las listas de YouTube están en `datos/youtube.json` y se renuevan a mano con `node tools/youtube.mjs`: busca en canales oficiales y descarta las listas que no traen episodios completos.
 

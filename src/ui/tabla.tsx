@@ -33,7 +33,7 @@ export function Tabla() {
   const { cat } = ruta.value;
   const cine = cat === 'peliculas' || cat === 'series';
   // En cine "la siguen" sería repetir los votos.
-  const base = filtrados();
+  const base = filtrados.value;
   // Con un solo día de datos de IMDb todavía no hay contra qué comparar.
   const hayHoy = !cine || base.some((t) => votosHoy(t) !== null);
   const cols = COLS.filter(([k]) => !(k === 'hoy' && !hayHoy) && !(cine && k === 'pop') && !(cat === 'peliculas' && k === 'eps')).map(([k, n]) => [k, cat === 'peliculas' && k === 'prox' ? 'Estreno' : n] as const);

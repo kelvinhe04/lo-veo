@@ -245,6 +245,8 @@ option { background: var(--papel); color: var(--tinta); }
 .poster { display: block; min-width: 0; text-decoration: none; line-height: 1.3; }
 .marco { position: relative; display: block; overflow: hidden; border-radius: 8px; aspect-ratio: 1 / 1.45; background: var(--alto); }
 .marco img { width: 100%; height: 100%; background: none; }
+/* Un póster que ya no existe deja el recuadro liso; el nombre está debajo. */
+.marco img.rota { visibility: hidden; }
 .poster:hover .marco { outline: 3px solid var(--tier, var(--boton)); outline-offset: 2px; }
 .poster:focus-visible { outline: none; }
 .poster:focus-visible .marco { outline: 3px solid var(--boton); outline-offset: 3px; }

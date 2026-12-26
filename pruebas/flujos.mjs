@@ -322,12 +322,12 @@ const pruebas = {
     const p = await abrir('#/anime');
     const visto = (t) => p.locator('.tier .poster', { hasText: t }).first().isVisible();
     ok('Naruto y Shippuden se ven sin abrir nada', (await visto(/^\D*Naruto\b(?!:)/)) && (await visto('Naruto: Shippuden')));
-    const total = async () => (await p.locator('.tier header p:last-child').allInnerTexts()).reduce((s, x) => s + Number(x.replace(/\D/g, '')), 0);
+    const total = async () => (await p.locator('.tier header p:nth-of-type(2)').allInnerTexts()).reduce((s, x) => s + Number(x.replace(/\D/g, '')), 0);
     const antes = await total();
     const primeros = () => p.locator('.tier.tS .poster').evaluateAll((l) => l.slice(0, 6).map((x) => x.getAttribute('href')).join());
     const fila = await primeros();
     const portada = await p.locator('.cartel h2').innerText();
-    await p.waitForFunction(() => [...document.querySelectorAll('.tier header p:last-child')].reduce((s, x) => s + Number(x.textContent.replace(/\D/g, '')), 0) > 5000, null, { timeout: 30000 });
+    await p.waitForFunction(() => [...document.querySelectorAll('.tier header p:nth-of-type(2)')].reduce((s, x) => s + Number(x.textContent.replace(/\D/g, '')), 0) > 5000, null, { timeout: 30000 });
     ok('llega el catálogo completo', true, `${antes} -> ${await total()} títulos`);
     ok('nada se mueve cuando llega', (await primeros()) === fila && (await p.locator('.cartel h2').innerText()) === portada, portada);
     await p.fill('.buscador input', 'naruto');
@@ -342,6 +342,34 @@ const pruebas = {
     await p.reload();
     await p.waitForSelector('.tier .poster');
     ok('recuerda el orden elegido', (await p.getByLabel('Orden dentro de cada tier').inputValue()) === 'nota');
+  },
+  // Las otras tres listas también llegan enteras, y lo que casi nadie conoce se encuentra y se abre.
+  async completas() {
+    await Promise.all(
+      [
+        ['drama', 15000, 'Meteor Garden', /Meteor Garden/],
+        ['peliculas', 45000, 'Nazareno Cruz', /Nazareno Cruz y el lobo/],
+        ['series', 12000, 'El Chapulín Colorado', /Chapul[ií]n/],
+      ].map(async ([cat, minimo, busca, sale]) => {
+        const p = await abrir(`#/${cat}`);
+        await p.waitForSelector('.tier.tS .poster');
+        const primeros = () => p.locator('.tier.tS .poster').evaluateAll((l) => l.slice(0, 6).map((x) => x.getAttribute('href')).join());
+        await p.waitForTimeout(1600);
+        const fila = await primeros();
+        const portada = await p.locator('.cartel h2').innerText();
+        const total = () => p.locator('.tier header p:nth-of-type(2)').evaluateAll((l) => l.reduce((s, x) => s + Number(x.textContent.replace(/\D/g, '')), 0));
+        for (let i = 0; i < 60 && (await total()) < minimo; i++) await p.waitForTimeout(500);
+        const n = await total();
+        ok(`${cat}: llega el catálogo completo`, n >= minimo, `${n} títulos`);
+        ok(`${cat}: nada se mueve cuando llega`, (await primeros()) === fila && (await p.locator('.cartel h2').innerText()) === portada, portada);
+        await p.fill('.buscador input', busca);
+        const r = p.locator('.resultados a', { hasText: sale }).first();
+        ok(`${cat}: encuentra ${busca}`, await r.waitFor({ timeout: 5000 }).then(() => true, () => false), (await p.locator('.resultados b').allInnerTexts()).slice(0, 4).join(' | '));
+        await r.click();
+        await p.locator('.ficha h2').waitFor({ timeout: 10000 });
+        ok(`${cat}: abre su ficha`, sale.test(await p.locator('.ficha').innerText()), (await p.locator('.ficha .cabeza').innerText()).replace(/\s+/g, ' ').slice(0, 120));
+      }),
+    );
   },
   async peliculas() {
     const p = await abrir('#/peliculas/t/111161');

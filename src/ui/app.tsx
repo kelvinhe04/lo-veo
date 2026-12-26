@@ -1,7 +1,7 @@
 import { useSignal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
-import { agregar, buscarFuera } from '../datos';
+import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { agregar, buscarFuera, completas } from '../datos';
 import { CATEGORIAS, porId, porK } from '../categorias';
 import { carga, claveDe, cuentasAbiertas, enlace, enlaceTitulo, generado, mensaje, minuto, ruta, tema, titulos, type Tema, type Vista } from '../estado';
 import { lista, sinVer } from '../lista';
@@ -75,6 +75,41 @@ function Cabecera() {
 }
 
 const normal = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+/** Nombres listos para buscar. Con decenas de miles de títulos, prepararlos en cada tecla se nota. */
+const nombres = new WeakMap<Titulo, [string, string]>();
+function nombresDe(t: Titulo): [string, string] {
+  let n = nombres.get(t);
+  if (!n) nombres.set(t, (n = [normal(t.t), normal(t.t2 ?? '')]));
+  return n;
+}
+/** Los que coinciden, primero los que empiezan así y luego los más votados: `n` de la categoría abierta y unos pocos de las otras. */
+function buscarAqui(texto: string, k: Titulo['k'], n: number): Titulo[] {
+  const mios: [number, Titulo][] = [];
+  const ajenos: [number, Titulo][] = [];
+  for (const t of titulos.value.values()) {
+    let puntos = -1;
+    for (const x of nombresDe(t)) {
+      const i = x.indexOf(texto);
+      if (i >= 0) puntos = Math.max(puntos, votos(t) + (i ? 0 : 1e9));
+    }
+    if (puntos < 0) continue;
+    const [l, cabe] = t.k === k ? [mios, n] as const : [ajenos, 5] as const;
+    if (l.length === cabe && puntos <= l[cabe - 1][0]) continue;
+    const donde = l.findIndex(([p]) => p < puntos);
+    l.splice(donde < 0 ? l.length : donde, 0, [puntos, t]);
+    if (l.length > cabe) l.pop();
+  }
+  return [...mios, ...ajenos].map(([, t]) => t);
+}
+/** Prepara los nombres de a poco cuando llega un catálogo entero, para que la primera letra no espere. */
+function prepararNombres(): void {
+  const l = [...titulos.peek().values()].filter((t) => !nombres.has(t));
+  const tanda = () => {
+    for (const t of l.splice(-1500)) nombresDe(t);
+    if (l.length) setTimeout(tanda, 30);
+  };
+  tanda();
+}
 function Buscador() {
   const q = useSignal('');
   const fuera = useSignal<{ q: string; l: Titulo[]; estado: 'buscando' | 'listo' | 'error' }>({ q: '', l: [], estado: 'listo' });
@@ -83,12 +118,8 @@ function Buscador() {
   const { cat } = ruta.value;
   const { k, fuente, buscar } = porId[cat];
   const texto = normal(q.value.trim());
-  const empieza = (t: Titulo) => Number(normal(t.t).startsWith(texto) || normal(t.t2 ?? '').startsWith(texto));
-  const todos = texto.length < 2 ? [] : [...titulos.value.values()]
-    .filter((t) => normal(t.t).includes(texto) || (t.t2 && normal(t.t2).includes(texto)))
-    .sort((a, b) => empieza(b) - empieza(a) || votos(b) - votos(a));
-  // Primero la categoría abierta; de las otras, solo unos pocos.
-  const locales = [...todos.filter((t) => t.k === k).slice(0, 12), ...todos.filter((t) => t.k !== k).slice(0, 5)];
+  const locales = useMemo(() => (texto.length < 2 ? [] : buscarAqui(texto, k, 12)), [texto, k, titulos.value]);
+  useEffect(prepararNombres, [completas.value]);
   const ids = new Set(locales.map(claveDe));
   const otros = fuera.value.q === texto ? fuera.value.l.filter((t) => !ids.has(claveDe(t))) : [];
 

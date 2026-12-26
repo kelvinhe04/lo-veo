@@ -1,4 +1,4 @@
-import { useSignal } from '@preact/signals';
+import { computed, useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { trailerDe } from '../datos';
 import { claveDe, completoAqui, deCategoria, donde, enlaceTitulo, esGratis, pais, seVeAqui } from '../estado';
@@ -22,7 +22,7 @@ function videoDe(t: Titulo): string | undefined {
 }
 
 /** Buenos candidatos para hoy: los mejores que la persona no ha visto, con lo gratis y lo reciente por delante. */
-function candidatos(): Titulo[] {
+const candidatos = computed((): Titulo[] => {
   const mia = lista.value;
   const anio = new Date().getFullYear();
   return deCategoria.value
@@ -31,14 +31,14 @@ function candidatos(): Titulo[] {
     .sort((a, b) => b[1] - a[1])
     .slice(0, 60)
     .map(([t]) => t);
-}
+});
 
 const posterGrande = (u: string) => u.replace('/cover/medium/', '/cover/large/').replace(/(mydramalist\.com\/\w+_4)c/, '$1f').replace('/s332/', '/s718/');
 
 /** La pregunta de la página, hecha con un título concreto y ya respondida. */
 export function Cartel() {
   const elegida = useSignal<{ clave: string; vistas: string[] } | null>(null);
-  const l = candidatos();
+  const l = candidatos.value;
   const fija = l.find((x) => claveDe(x) === elegida.value?.clave);
   // Si a la sugerencia que salió sola no le corre el tráiler, le toca a la siguiente. La que pidió la persona se queda.
   const sirve = fija && (elegida.value!.vistas.length > 0 || videoDe(fija) || !videoDe(l[0]));

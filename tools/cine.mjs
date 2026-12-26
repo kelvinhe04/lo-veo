@@ -10,8 +10,9 @@
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { PARTES } from '../src/comun.js';
+import { MINIMO, prepararCatalogo, terminarCatalogo } from './catalogo.mjs';
 import { recolectarTrailers } from './trailers.mjs';
-import { AHORA, DIA, HORA, UA, enParalelo, espera, guardar, json, leer, limpio, log } from './util.mjs';
+import { AHORA, DIA, HORA, UA, enParalelo, espera, guardar, json, leer, limpio, log, tvmaze } from './util.mjs';
 
 export const PAISES = ['PA', 'MX', 'CO', 'AR', 'CL', 'PE', 'EC', 'CR', 'ES', 'US'];
 const ANIO = new Date().getUTCFullYear();
@@ -135,15 +136,16 @@ function deJustwatch(n, k) {
 /** Tramos de años con cuántas páginas pedir en cada uno. */
 const tramos = (desde, paginas) => {
   const l = [];
-  if (desde < 1960) l.push([desde, 1939, 1], [1940, 1959, 2]);
-  for (let a = 1960; a < 1980; a += 5) l.push([a, a + 4, 2]);
-  for (let a = 1980; a <= ANIO + 1; a++) l.push([a, a, a >= ANIO - 2 ? paginas + 1 : a >= 1995 ? paginas : 1]);
+  if (desde < 1940) l.push([desde, 1939, 3]);
+  l.push([Math.max(desde, 1940), 1959, 5]);
+  for (let a = 1960; a < 1980; a += 5) l.push([a, a + 4, 4]);
+  for (let a = 1980; a <= ANIO + 1; a++) l.push([a, a, a >= ANIO - 2 ? paginas + 2 : a >= 1995 ? paginas : 2]);
   return l.flatMap(([min, max, n]) => Array.from({ length: n }, (_, i) => ({ min, max, desde: i * PAGINA })));
 };
 
 async function catalogo(k) {
   const mapa = new Map();
-  const fallos = await enParalelo(tramos(k === 'p' ? 1915 : 1960, k === 'p' ? 2 : 1), 5, async ({ min, max, desde }) => {
+  const fallos = await enParalelo(tramos(k === 'p' ? 1915 : 1950, k === 'p' ? 4 : 3), 5, async ({ min, max, desde }) => {
     for (const n of await justwatch({ objectTypes: [k === 'p' ? 'MOVIE' : 'SHOW'], releaseYear: { min, max } }, desde)) {
       const c = n.content;
       if (!/^tt\d+$/.test(c.externalIds?.imdbId ?? '') || !c.posterUrl) continue;
@@ -197,7 +199,7 @@ async function dominioPublico() {
   // Las copias van de la más vista a la menos; las que ya no existen no aparecen.
   const ids = [...porFilm.values()].flatMap((x) => [...x.ids]).filter((i) => /^[\w.-]+$/.test(i));
   const vistas = new Map();
-  await enParalelo(Array.from({ length: Math.ceil(ids.length / 40) }, (_, i) => ids.slice(i * 40, i * 40 + 40)), 3, async (l) => {
+  const fallos = await enParalelo(Array.from({ length: Math.ceil(ids.length / 40) }, (_, i) => ids.slice(i * 40, i * 40 + 40)), 3, async (l) => {
     const b = await json(
       `https://archive.org/advancedsearch.php?q=${encodeURIComponent(`mediatype:movies AND identifier:(${l.map((i) => `"${i}"`).join(' OR ')})`)}&fl[]=identifier&fl[]=downloads&rows=100&output=json`,
     );
@@ -208,8 +210,8 @@ async function dominioPublico() {
     const ids = [...x.ids].filter((i) => vistas.has(i)).sort((a, b) => vistas.get(b) - vistas.get(a));
     if (ids.length) l.push({ imdb: x.imdb, t: x.t, ids });
   }
-  log(`dominio público: ${l.length} películas en Internet Archive`);
-  return l;
+  log(`dominio público: ${l.length} películas en Internet Archive, ${fallos} fallos`);
+  return { l, completo: !fallos };
 }
 
 // Copias que se comprobó que no arrancan en un navegador (node pruebas/peliculas-archive.mjs).
@@ -258,8 +260,7 @@ async function deCinemeta(x) {
 const DIAS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 async function mirarTvmaze(t) {
-  const u = t.tvm ? `https://api.tvmaze.com/shows/${t.tvm}?embed=nextepisode` : `https://api.tvmaze.com/lookup/shows?imdb=${t.imdb}`;
-  let m = await json(u);
+  let m = await tvmaze(t.tvm ? `shows/${t.tvm}?embed=nextepisode` : `lookup/shows?imdb=${t.imdb}`);
   t.revTv = AHORA;
   if (!m) return void (t.tvm = 0);
   t.tvm = m.id;
@@ -267,14 +268,14 @@ async function mirarTvmaze(t) {
   if (m.rating?.average) t.src.tvm = [m.rating.average, 0];
   t.sigue = m.status !== 'Ended';
   t.fin = m.ended ?? null;
-  if (!m._embedded && m._links?.nextepisode) m = (await json(`https://api.tvmaze.com/shows/${m.id}?embed=nextepisode`)) ?? m;
+  if (!m._embedded && m._links?.nextepisode) m = (await tvmaze(`shows/${m.id}?embed=nextepisode`)) ?? m;
   const p = m._embedded?.nextepisode;
   const antes = t.prox?.at;
   t.prox = p?.airstamp ? { ep: p.number ?? 1, temp: p.season, at: Date.parse(p.airstamp) / 1000 } : null;
   t.cad = m.schedule?.days?.length ? { eps: m.schedule.days.length, dias: m.schedule.days.map((d) => DIAS.indexOf(d)).sort() } : undefined;
   if (t.prox && t.prox.at !== antes) {
     // Cuántos episodios han salido y cuántos hay anunciados, contando todas las temporadas.
-    const l = (await json(`https://api.tvmaze.com/shows/${m.id}/episodes`)) ?? [];
+    const l = (await tvmaze(`shows/${m.id}/episodes`)) ?? [];
     t.emi = l.filter((e) => e.airstamp && Date.parse(e.airstamp) / 1000 <= AHORA).length;
     t.eps = Math.max(l.length, t.emi);
     t.nt = Math.max(1, ...l.map((e) => e.season));
@@ -318,7 +319,9 @@ async function ofertasDe(k, titulos, filtro, paginas) {
 
 // ---------------------------------------------------------------- todo junto
 
-const CUANTAS = { p: { fijas: 2000, reciente: 2500, espera: 60 }, s: { fijas: 850, reciente: 1500, espera: 40 } };
+const CUANTAS = { p: { fijas: 2000, reciente: 2500, espera: 250, nueva: 200 }, s: { fijas: 850, reciente: 1500, espera: 120, nueva: 80 } };
+/** Lo recién estrenado entra aunque casi nadie haya votado, para que no desaparezca entre el estreno y sus primeros votos. */
+const RECIEN = new Date((AHORA - 120 * 86400) * 1000).toISOString().slice(0, 10);
 
 /** Lo más votado de siempre, lo reciente que ya tiene opiniones y lo más esperado. */
 function elegir(mapa, k, votos) {
@@ -332,27 +335,32 @@ function elegir(mapa, k, votos) {
   const porVotos = l.filter((t) => t.est !== 'proximo').sort((a, b) => b.pop - a.pop);
   const reciente = `${ANIO - 1}-01-01`;
   return [
-    ...porVotos.slice(0, q.fijas),
-    ...porVotos.slice(q.fijas).filter((t) => t.ini >= reciente && t.pop >= q.reciente),
-    ...l.filter((t) => t.est === 'proximo').slice(0, q.espera),
+    ...new Set([
+      ...porVotos.slice(0, q.fijas),
+      ...porVotos.filter((t) => t.ini >= reciente && t.pop >= q.reciente),
+      ...porVotos.filter((t) => t.ini >= RECIEN).slice(0, q.nueva),
+      ...l.filter((t) => t.est === 'proximo').slice(0, q.espera),
+    ]),
   ];
 }
 
 // Se sube cuando cambia qué se recolecta, para que el bloque diario corra de una vez y no al día siguiente.
-const RECETA = 3;
+const RECETA = 4;
 
 export async function recolectarCine() {
-  const [pp, ps, anime, mas, drama] = await Promise.all(['peliculas', 'series', 'anime', 'anime-mas', 'drama'].map((n) => leer(`${n}.json`, { titulos: [] })));
-  anime.titulos.push(...mas.titulos);
+  const [pp, ps, anime, animeMas, drama, dramaMas] = await Promise.all(['peliculas', 'series', 'anime', 'anime-mas', 'drama', 'drama-mas'].map((n) => leer(`${n}.json`, { titulos: [] })));
+  anime.titulos.push(...animeMas.titulos);
+  drama.titulos.push(...dramaMas.titulos);
   let peliculas = pp.titulos;
   let series = ps.titulos;
 
   if (pp.dia !== DIA || ps.dia !== DIA || pp.receta !== RECETA || !(await leer('trailers.json', null))) {
-    const [cp, cs, votos, libres] = await Promise.all([
+    const resto = prepararCatalogo(votosImdb());
+    const [cp, cs, votos, { l: libres, completo }] = await Promise.all([
       catalogo('p'),
       catalogo('s'),
       votosImdb().catch((e) => log('  fallo:', e.message)),
-      dominioPublico().catch((e) => (log('  fallo:', e.message), [])),
+      dominioPublico().catch((e) => (log('  fallo:', e.message), { l: [], completo: false })),
     ]);
     // Sin catálogo se conserva lo del día anterior y se vuelve a intentar en la próxima pasada.
     if (cp.mapa.size < 500 || cs.mapa.size < 300) throw new Error('JustWatch no respondió');
@@ -383,8 +391,10 @@ export async function recolectarCine() {
       ofertasDe('d', drama.titulos, { productionCountries: ['CN', 'TW', 'HK'], objectTypes: ['SHOW'] }, 15),
     ]);
     log(`dónde ver: ${ofA.size} anime y ${ofD.size} dramas encontrados en JustWatch`);
+    // Lo que JustWatch ya dijo también sirve para los títulos del catálogo largo.
+    const conVotos = [cp, cs].flatMap((c) => [...c.mapa.values()]).filter((t) => (votos?.get(t.imdb)?.[1] ?? 0) >= MINIMO[t.k]);
     const todas = [
-      ...[...peliculas, ...series].map((t) => [`${t.k}:${t.id}`, t.of]),
+      ...new Map([...conVotos, ...peliculas, ...series].map((t) => [`${t.k}:${t.id}`, t.of])),
       ...[...ofA].map(([id, o]) => [`a:${id}`, o]),
       ...[...ofD].map(([id, o]) => [`d:${id}`, o]),
     ];
@@ -406,8 +416,16 @@ export async function recolectarCine() {
       const copia = antes?.v && x.ids.includes(antes.ia) && !NO_ABREN.has(antes.ia) ? antes : await copiaEntera(x.ids, porImdb.get(x.imdb).dur);
       if (copia) aqui[clave] = [copia];
     });
+    // Si Internet Archive no respondió, sigue valiendo lo que ya se había encontrado.
+    if (!completo) for (const [clave, x] of Object.entries(ya)) if (x[0]?.ia && !NO_ABREN.has(x[0].ia)) aqui[clave] ??= x;
     log(`dominio público: ${conFicha.filter((x) => aqui[`p:${Number(x.imdb.slice(2))}`]).length} de ${conFicha.length} con la película entera`);
     await guardar('aqui.json', aqui);
+
+    await terminarCatalogo(resto, {
+      puestos: { p: new Set(peliculas.map((t) => t.id)), s: new Set(series.map((t) => t.id)) },
+      justwatch: { p: cp.mapa, s: cs.mapa },
+      aparte: [...anime.titulos, ...drama.titulos],
+    }).catch((e) => log('  fallo:', e.message));
 
     // Sinopsis y reparto van repartidos en partes: al abrir una ficha se baja solo la suya.
     for (const l of [peliculas, series]) {
@@ -426,7 +444,7 @@ export async function recolectarCine() {
   for (const t of series) estadoSerie(t);
   await guardar('series.json', { gen: AHORA, dia: ps.dia, titulos: series });
 
-  // Series: primero las nuevas, luego las que tienen episodio cerca y de a poco el resto. TVmaze acepta 20 consultas cada 10 segundos.
+  // Series: primero las nuevas, luego las que tienen episodio cerca y de a poco el resto.
   const edad = (t) => AHORA - (t.revTv ?? 0);
   const cola = [
     ...series.filter((t) => !t.revTv),
@@ -440,7 +458,6 @@ export async function recolectarCine() {
     if (Date.now() > limite) return;
     await mirarTvmaze(t);
     hechas++;
-    await espera(1500);
   });
   for (const t of series) estadoSerie(t);
   log(`series: ${hechas} de ${cola.length} revisadas en TVmaze, ${fallos} fallos, ${series.filter((t) => t.est === 'emision').length} en emisión`);

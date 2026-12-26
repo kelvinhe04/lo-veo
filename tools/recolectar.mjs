@@ -7,7 +7,7 @@ import { mkdir } from 'node:fs/promises';
 import { CAMPOS, deAnilist, deMdl, fechaMdl } from '../src/comun.js';
 import { recolectarCine } from './cine.mjs';
 import { alcanza } from './trailers.mjs';
-import { AHORA, CARPETA, DIA, DIAS_HISTORIAL, HORA, enParalelo, espera, guardar, json, leer, limpio, log } from './util.mjs';
+import { AHORA, CARPETA, DIA, DIAS_HISTORIAL, HORA, enParalelo, espera, guardar, json, leer, limpio, log, tvmaze } from './util.mjs';
 
 // ---------------------------------------------------------------- anime
 
@@ -132,6 +132,7 @@ async function recolectarResto(puestos, salen) {
 function ligero(t) {
   const { k, tend, fondo, tra, ...x } = t;
   if (alcanza(t)) Object.assign(x, { fondo, tra });
+  if (!x.gen?.length) delete x.gen;
   return Object.fromEntries([['k', k], ...Object.entries(x).filter(([, v]) => v !== null && v !== undefined)]);
 }
 
@@ -214,49 +215,55 @@ function instante(s, zona) {
   const hora = h ? (Number(h[1]) % 12) + (h[3] === 'PM' ? 12 : 0) : 12;
   return Date.parse(`${d}T00:00:00Z`) / 1000 + (hora - (DESFASE[zona] ?? 8)) * HORA + (h ? Number(h[2]) * 60 : 0);
 }
+/** Antes de esto MyDramaList casi no tiene dramas chinos. */
+const PRIMER_ANIO = 1970;
+
 async function recolectarDramas() {
   const previo = await leer('drama.json', { titulos: [], trimestres: {} });
   const mapa = new Map(previo.titulos.map((t) => [t.id, t]));
-  const trimestres = previo.trimestres ?? {};
+  // El resto del catálogo: los que casi nadie sigue. Se guardan aparte y sus fichas se leen de a poco.
+  const mas = await leer('drama-mas.json', { titulos: [], trimestres: {} });
+  const otros = new Map(mas.titulos.map((t) => [t.id, t]));
+  const { trimestres } = mas;
 
   // 1. Qué dramas hay: una lista por trimestre. Los antiguos se repasan de vez en cuando.
   const d = new Date();
   const actual = d.getUTCFullYear() * 4 + Math.floor(d.getUTCMonth() / 3);
-  const claves = Array.from({ length: actual + 1 - 2014 * 4 + 1 }, (_, i) => 2014 * 4 + i);
+  const claves = Array.from({ length: actual + 4 - PRIMER_ANIO * 4 + 1 }, (_, i) => PRIMER_ANIO * 4 + i);
   const pendientes = claves.filter((q) => !trimestres[q]);
   const viejos = claves.filter((q) => trimestres[q] && q < actual - 1).sort((a, b) => trimestres[a] - trimestres[b]);
   const recientes = claves.filter((q) => q >= actual - 1 && AHORA - (trimestres[q] ?? 0) > 3 * HORA);
-  const pedir = [...new Set([...recientes, ...pendientes, ...viejos.slice(0, 1)])];
-  // Lo reciente poco popular queda aparte: entra solo si tiene episodios en la agenda de la semana.
-  const reserva = new Map();
+  const pedir = [...new Set([...recientes, ...pendientes.reverse(), ...viejos.slice(0, 4)])];
+  // La fuente tarda varios segundos por trimestre. Lo que no quepa en este rato sigue en la próxima pasada.
+  const hasta = Date.now() + 5 * 60000;
   await enParalelo(pedir, 4, async (q) => {
+    if (Date.now() > hasta) return;
     const lista = await json(`${MDL}/seasonal/${Math.floor(q / 4)}/${(q % 4) + 1}`);
     for (const x of lista ?? []) {
-      if (!PAIS[x.type] || !x.popularity) continue;
-      const cerca = q >= actual - 1;
-      const entra = mapa.has(x.id) || x.popularity <= (cerca ? 16000 : 3200);
-      if (!entra && !cerca) continue;
-      const t = mapa.get(x.id) ?? { k: 'd', id: x.id, src: {}, rev: 0 };
+      if (!PAIS[x.type]) continue;
+      const entra = mapa.has(x.id) || (x.popularity && x.popularity <= (q >= actual - 1 ? 16000 : 3200));
+      const t = mapa.get(x.id) ?? otros.get(x.id) ?? { k: 'd', id: x.id, src: {}, rev: 0 };
       t.slug = x.url.replace(/^\//, '');
       t.t = x.title;
       t.img = x.cover;
       t.org = PAIS[x.type];
       t.gen = x.genres;
       t.ini ??= fechaMdl(x.released);
-      t.rkPop = x.popularity;
+      t.rkPop = x.popularity ?? undefined;
       if (x.rating) t.src.mdl = [x.rating, t.src.mdl?.[1] ?? 0];
-      (entra ? mapa : reserva).set(x.id, t);
+      (entra ? mapa : otros).set(x.id, t);
     }
     trimestres[q] = AHORA;
   });
-  log(`dramas: ${mapa.size} títulos en ${Object.keys(trimestres).length} trimestres`);
+  log(`dramas: ${mapa.size} principales y ${otros.size} más, en ${Object.keys(trimestres).length} de ${claves.length} trimestres`);
 
   // 2. Episodios de los próximos días con su hora.
   const agenda = new Map();
   try {
     for (const dia of await json(`${MDL}/schedule`)) {
       for (const i of dia.items) {
-        if (reserva.has(i.id)) mapa.set(i.id, reserva.get(i.id));
+        // Lo que tiene episodios esta semana se sigue de cerca, lo conozca mucha gente o no.
+        if (otros.has(i.id)) mapa.set(i.id, otros.get(i.id));
         if (!mapa.has(i.id)) continue;
         const l = agenda.get(i.id) ?? new Map();
         for (const e of i.episodes) {
@@ -341,11 +348,40 @@ async function recolectarDramas() {
   }
 
   const titulos = [...mapa.values()].filter((t) => t.rev);
+  for (const t of titulos) otros.delete(t.id);
   // Se guarda antes de cotejar con las otras páginas, que es lo más lento y lo menos urgente.
-  await guardar('drama.json', { gen: AHORA, trimestres, titulos });
-  await sumarOtrasFuentes(titulos);
-  await guardar('drama.json', { gen: AHORA, trimestres, titulos });
+  await guardar('drama.json', { gen: AHORA, titulos });
+  await Promise.all([sumarOtrasFuentes(titulos), fichasDelResto(otros, hoy)]);
+  await guardar('drama.json', { gen: AHORA, titulos });
+  await guardar('drama-mas.json', { gen: AHORA, trimestres, titulos: [...otros.values()].map(ligero) });
   return titulos;
+}
+
+/** Los votos de cada drama solo están en su ficha. Son miles y la fuente es un servicio pequeño: van por turnos, primero los más conocidos. */
+async function fichasDelResto(otros, hoy) {
+  const puesto = (t) => t.rkPop ?? (t.src.mdl ? 1e6 : 2e6);
+  const cola = [
+    ...[...otros.values()].filter((t) => !t.rev).sort((a, b) => puesto(a) - puesto(b)),
+    ...[...otros.values()].filter((t) => t.rev && AHORA - t.rev > 7 * 86400).sort((a, b) => a.rev - b.rev).slice(0, 60),
+  ];
+  const limite = Date.now() + 5 * 60000;
+  let hechas = 0;
+  const fallos = await enParalelo(cola, 4, async (t) => {
+    if (Date.now() > limite) return;
+    const r = await json(`${MDL}/v2/dramas/${t.slug}`, {}, 2);
+    if (r === null) return void otros.delete(t.id);
+    deMdl(t, r.data);
+    t.rev = AHORA;
+    hechas++;
+  });
+  for (const t of otros.values()) {
+    const anio = t.ini?.slice(0, 4);
+    if (!t.ini || (t.ini.length < 10 ? anio >= hoy.slice(0, 4) : t.ini > hoy)) t.est = 'proximo';
+    else t.est = t.ini.length === 10 && !(t.fin && t.fin < hoy) && AHORA - Date.parse(t.ini) / 1000 < 100 * 86400 ? 'emision' : 'completo';
+    t.emi = t.est === 'completo' ? t.eps : undefined;
+    t.prox = t.est === 'proximo' && t.ini?.length === 10 ? { ep: 1, at: Date.parse(t.ini) / 1000 + 4 * HORA, aprox: 1 } : null;
+  }
+  log(`dramas: ${hechas} fichas del resto, faltan ${[...otros.values()].filter((t) => !t.rev).length}, ${fallos} fallos`);
 }
 
 /** Cuántos episodios salen por semana y en qué días, mirando los siete días más próximos con datos. */
@@ -371,9 +407,9 @@ async function sumarOtrasFuentes(titulos) {
         body: JSON.stringify({ keyword: t.t2, filter: { type: [6], air_date: [`>=${anio - 1}-06-01`, `<${anio + 1}-07-01`] } }),
       }).catch(() => undefined),
       t.tvm === undefined
-        ? json(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(t.t)}`).catch(() => undefined)
+        ? tvmaze(`search/shows?q=${encodeURIComponent(t.t)}`).catch(() => undefined)
         : t.tvm
-          ? json(`https://api.tvmaze.com/shows/${t.tvm}`).then((show) => (show ? [{ show }] : [])).catch(() => undefined)
+          ? tvmaze(`shows/${t.tvm}`).then((show) => (show ? [{ show }] : [])).catch(() => undefined)
           : [],
     ]);
     const nombre = limpio(t.t2);
@@ -395,8 +431,6 @@ async function sumarOtrasFuentes(titulos) {
       }
     }
     t.revOt = AHORA;
-    // TVmaze acepta 20 consultas cada 10 segundos.
-    await espera(1600);
   });
   log(`dramas: ${lote.length} cotejados con Bangumi y TVmaze`);
 }
@@ -426,20 +460,19 @@ async function anotarHistorial(clave, titulos, fuente) {
 await mkdir(CARPETA, { recursive: true });
 const cuales = process.argv.slice(2);
 const toca = (n) => !cuales.length || cuales.includes(n);
-const res = await Promise.allSettled([
+const cine = async () => {
+  const { peliculas, series } = await recolectarCine();
+  await anotarHistorial('peliculas', peliculas, 'imdb');
+  await anotarHistorial('series', series, 'imdb');
+};
+// Busca dónde ver también el anime y los dramas: le sirven los de la pasada anterior, y solo la primera vez los espera.
+const hayListas = (await leer('anime.json', null)) && (await leer('drama.json', null));
+const partes = [
   toca('anime') && recolectarAnime().then((l) => anotarHistorial('anime', l, 'al')),
   toca('drama') && recolectarDramas().then((l) => anotarHistorial('drama', l, 'mdl')),
-]);
-// Va al final porque busca dónde ver también el anime y los dramas recién recolectados.
-if (toca('cine'))
-  res.push(
-    ...(await Promise.allSettled([
-      recolectarCine().then(async ({ peliculas, series }) => {
-        await anotarHistorial('peliculas', peliculas, 'imdb');
-        await anotarHistorial('series', series, 'imdb');
-      }),
-    ])),
-  );
+];
+if (toca('cine')) partes.push(hayListas ? cine() : Promise.allSettled(partes).then(cine));
+const res = await Promise.allSettled(partes);
 for (const r of res) if (r.status === 'rejected') log('ERROR', r.reason);
 log('listo');
 if (res.every((r) => r.status === 'rejected')) process.exit(1);

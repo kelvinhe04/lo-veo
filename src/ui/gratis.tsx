@@ -1,7 +1,7 @@
 import { useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { mostrar } from '../datos';
-import { PAISES_VER, claveDe, completoAqui, deCategoria, donde, elegirPais, pais, ruta, seVeAqui } from '../estado';
+import { PAISES_VER, aqui as videos, claveDe, completoAqui, deCategoria, donde, elegirPais, pais, ruta, seVeAqui } from '../estado';
 import { nota } from '../puntaje';
 import { cuenta } from '../texto';
 import type { Titulo } from '../tipos';
@@ -31,7 +31,7 @@ const NO_HAY = {
 
 export function Gratis() {
   const abiertos = useSignal<Record<string, number>>({});
-  const l = deCategoria.value.map((t) => [t, nota(t) ?? 0] as const).sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  const l = deCategoria.value.filter((t) => donde.value[claveDe(t)]?.g || videos.value[claveDe(t)]).map((t) => [t, nota(t) ?? 0] as const).sort((a, b) => b[1] - a[1]).map(([t]) => t);
   const aqui = l.filter((t) => completoAqui(claveDe(t)));
   const parte = l.filter((t) => seVeAqui(claveDe(t)).length && !aqui.includes(t));
   const servicios = new Map<string, Titulo[]>();

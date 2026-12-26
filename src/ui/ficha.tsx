@@ -396,7 +396,13 @@ function DondeVer({ t, x, video }: { t: Titulo; x: Extra; video: { value: Video 
           ))}
         </ul>
       )}
-      {!completos && !d?.g && (
+      {t.sinDonde && !completos && !d && (
+        <p>
+          No tengo datos de dónde se ve este título en {lugar}.{' '}
+          <Fuera n="Buscarlo en JustWatch" u={`https://www.justwatch.com/${pais.value.toLowerCase()}/${pais.value === 'US' ? 'search' : 'buscar'}?q=${encodeURIComponent(t.t)}`} />
+        </p>
+      )}
+      {!completos && !d?.g && !(t.sinDonde && !d) && (
         <p>
           {t.est === 'proximo' ? 'Todavía no se estrena.' : `No encontré una forma gratis y con permiso de verlo en ${lugar}.`}
           {d?.s ? ` Con suscripción está en ${d.s.join(', ')}.` : ''}

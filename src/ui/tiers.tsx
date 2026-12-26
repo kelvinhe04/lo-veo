@@ -1,4 +1,4 @@
-import { useSignal } from '@preact/signals';
+import { computed, useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { mostrar } from '../datos';
 import { porId } from '../categorias';
@@ -9,8 +9,8 @@ import { cuenta, dec, epCorto, falta, genero as nombreGenero, nombrePais, nf } f
 import type { Tier, Titulo } from '../tipos';
 import { Poster, Vacio } from './piezas';
 
-/** Lo que pasa los filtros, de mejor a peor nota. */
-export function filtrados(): Titulo[] {
+/** Lo que pasa los filtros. Son decenas de miles de títulos: se calcula una vez y se guarda hasta que algo cambie. */
+export const filtrados = computed((): Titulo[] => {
   const f = filtro.value;
   const mia = lista.value;
   return deCategoria.value.filter(
@@ -22,7 +22,32 @@ export function filtrados(): Titulo[] {
       (!f.gratis || esGratis(claveDe(t))) &&
       (!f.sinVistos || !['completado', 'abandonado'].includes(mia[claveDe(t)]?.estado)),
   );
-}
+});
+/** Los títulos repartidos por tier, cada uno en su orden. */
+const porTier = computed(() => {
+  const grupos: Record<Tier, [Titulo, number][]> = { S: [], A: [], B: [], C: [], D: [], '-': [] };
+  for (const t of filtrados.value) grupos[tier(t)].push([t, nota(t) ?? 0]);
+  for (const k of Object.keys(grupos) as Tier[])
+    grupos[k].sort((a, b) => (k === '-' || orden.value === 'conocidos' ? b[0].pop - a[0].pop : b[1] - a[1] || votos(b[0]) - votos(a[0])));
+  return grupos;
+});
+const opciones = computed(() => {
+  const l = deCategoria.value;
+  const alfabeto = (x: Iterable<string>, nombre: (s: string) => string) => [...x].map((s) => [s, nombre(s)] as const).sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  const generos = new Set<string>();
+  const anios = new Set<string>();
+  const origenes = new Set<string>();
+  for (const t of l) {
+    for (const g of t.gen) generos.add(g);
+    const a = (t.temp ?? t.ini ?? '').slice(0, 4);
+    if (a) anios.add(a);
+    if (t.org) origenes.add(t.org);
+  }
+  return { generos: alfabeto(generos, nombreGenero), anios: [...anios].sort().reverse(), origenes: alfabeto(origenes, nombrePais) };
+});
+/** Dramas con nota cuyos votos todavía no se han leído: se leen por turnos y luego pasan a su tier. */
+const porLeer = computed(() => porTier.value['-'].filter(([t]) => t.k === 'd' && t.src.mdl && !t.src.mdl[1]).length);
+const conFecha = computed(() => deCategoria.value.filter((t) => t.prox));
 
 const PRIMEROS: Record<Tier, number> = { S: 24, A: 24, B: 24, C: 24, D: 20, '-': 20 };
 const ANCHO: Record<Tier, number> = { S: 176, A: 148, B: 126, C: 108, D: 94, '-': 94 };
@@ -30,11 +55,8 @@ const ANCHO: Record<Tier, number> = { S: 176, A: 148, B: 126, C: 108, D: 94, '-'
 export function Tiers() {
   const abiertos = useSignal<Partial<Record<Tier, number>>>({});
   const f = filtro.value;
-  const todos = filtrados();
-  const grupos: Record<Tier, [Titulo, number][]> = { S: [], A: [], B: [], C: [], D: [], '-': [] };
-  for (const t of todos) grupos[tier(t)].push([t, nota(t) ?? 0]);
-  for (const k of Object.keys(grupos) as Tier[])
-    grupos[k].sort((a, b) => (k === '-' || orden.value === 'conocidos' ? b[0].pop - a[0].pop : b[1] - a[1] || votos(b[0]) - votos(a[0])));
+  const todos = filtrados.value;
+  const grupos = porTier.value;
 
   const cortes = CORTES[porId[ruta.value.cat].k];
   const filas = [...cortes.map(([t]) => t), '-' as Tier].map((t) => ({ t, l: grupos[t].slice(0, (abiertos.value[t] ?? 0) + PRIMEROS[t]) }));
@@ -63,6 +85,7 @@ export function Tiers() {
                   {t === '-' ? 'Por popularidad' : t === 'S' ? `${dec(cortes[0][1])} o más` : t === 'D' ? `Menos de ${dec(techo!)}` : `De ${dec(cortes[i][1])} a ${dec(techo!)}`}
                 </p>
                 <p>{cuenta(total, 'título', 'títulos')}</p>
+                {t === '-' && porLeer.value > 0 && <p class="por-leer">De {nf.format(porLeer.value)} falta leer los votos. Se leen por turnos y luego pasan a su tier.</p>}
               </header>
               <div class="fila">
                 {l.map(([x]) => <Poster key={x.id} t={x} ancho={ANCHO[t]} />)}
@@ -86,7 +109,7 @@ function SalePronto() {
   const s = minuto.value;
   const mia = lista.value;
   if (filtro.value.estado === 'completo') return null;
-  const l = deCategoria.value
+  const l = conFecha.value
     .filter((t) => t.prox && t.prox.at > s && t.prox.at < s + (t.k === 'p' ? 30 : 3) * 86400)
     // Lo que sigue la persona va primero; el resto, lo más popular del momento.
     .sort((a, b) => Number(!!mia[claveDe(b)]) - Number(!!mia[claveDe(a)]) || b.pop - a.pop)
@@ -160,10 +183,7 @@ const ESTADOS = [
 
 export function Filtros() {
   const f = filtro.value;
-  const l = deCategoria.value;
-  const generos = [...new Set(l.flatMap((t) => t.gen))].map((g) => [g, nombreGenero(g)]).sort((a, b) => a[1].localeCompare(b[1], 'es'));
-  const anios = [...new Set(l.map((t) => (t.temp ?? t.ini ?? '').slice(0, 4)).filter(Boolean))].sort().reverse();
-  const origenes = ([...new Set(l.map((t) => t.org).filter(Boolean))] as string[]).map((o) => [o, nombrePais(o)]).sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  const { generos, anios, origenes } = opciones.value;
   const activos = f.estado !== 'todos' || f.genero || f.anio || f.origen || f.sinVistos || f.gratis;
   const peli = ruta.value.cat === 'peliculas';
   const elegir = (campo: 'genero' | 'anio' | 'origen') => (e: Event) => filtrar({ [campo]: (e.currentTarget as HTMLSelectElement).value });

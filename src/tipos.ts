@@ -51,6 +51,8 @@ export interface Titulo {
   net?: string;
   pop: number;
   tend?: number;
+  /** 1 cuando no se sabe en qué servicios está. */
+  sinDonde?: 1;
   /** Porcentaje de gente que lo dejó a medias. */
   drop?: number | null;
   /** [calificación de 0 a 10, votos] por página. */

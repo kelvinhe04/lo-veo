@@ -84,7 +84,7 @@ export function Poster({ t, ancho = 150 }: { t: Titulo; ancho?: number }) {
       data-nota={n === null ? undefined : dec(n)} data-tier={g === '-' ? undefined : g}
     >
       <span class="marco">
-        <img src={t.img} alt="" loading="lazy" width={ancho} height={Math.round(ancho * 1.42)} />
+        <img src={t.img} alt="" loading="lazy" width={ancho} height={Math.round(ancho * 1.42)} onError={(e) => e.currentTarget.classList.add('rota')} />
         {gratis && (
           <span class={`gratis${completoAqui(clave) ? ' aqui' : ''}`} title={completoAqui(clave) ? 'Se ve gratis aquí mismo' : `Gratis en ${PAISES_VER[pais.value]}`}>
             <Icono n="ver" />
