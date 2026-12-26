@@ -5,8 +5,10 @@ import type { Titulo } from '../tipos';
 import { Icono } from './piezas';
 
 const YT = 'https://www.youtube-nocookie.com';
+/** Lo que tarda YouTube en esconder su título y sus botones cada vez que un video arranca. */
+const ASOMO = 3600;
 
-/** Videos que YouTube no quiso reproducir aquí: la portada vuelve a la imagen. */
+/** Videos que YouTube no quiso reproducir aquí: la portada se queda con la imagen. */
 export const rotos = signal<ReadonlySet<string>>(new Set());
 
 // Quien pide menos movimiento o gastar menos datos decide cuándo empieza. Si alguien lo pausa, se recuerda.
@@ -14,53 +16,105 @@ const calma = matchMedia('(prefers-reduced-motion: reduce)').matches || !!(navig
 const automatico = signal(leerLocal('trailer', !calma));
 const conSonido = signal(false);
 
+/** Qué parte del cuadro es imagen, a lo ancho y a lo alto: muchos tráilers traen franjas negras grabadas. */
+async function sinFranjas(id: string): Promise<[number, number]> {
+  const W = 160;
+  const H = 90;
+  const c = Object.assign(document.createElement('canvas'), { width: W, height: H }).getContext('2d', { willReadFrequently: true })!;
+  let lados = W;
+  let altos = H;
+  // YouTube guarda tres cuadros de cada video. Uno oscuro parece tener más franja de la que hay: vale la menor.
+  for (const n of [1, 2, 3]) {
+    const i = new Image();
+    i.crossOrigin = 'anonymous';
+    i.src = `https://i.ytimg.com/vi/${id}/mq${n}.jpg`;
+    await i.decode();
+    c.drawImage(i, 0, 0, W, H);
+    const p = c.getImageData(0, 0, W, H).data;
+    const hay = (x: number, y: number) => p[(y * W + x) * 4] + p[(y * W + x) * 4 + 1] + p[(y * W + x) * 4 + 2] > 84;
+    const fila = (y: number) => { for (let x = 0; x < W; x++) if (hay(x, y)) return true; return false; };
+    const columna = (x: number) => { for (let y = 0; y < H; y++) if (hay(x, y)) return true; return false; };
+    let a = 0;
+    while (a < H / 4 && !fila(a) && !fila(H - 1 - a)) a++;
+    let l = 0;
+    while (l < W / 4 && !columna(l) && !columna(W - 1 - l)) l++;
+    altos = Math.min(altos, a);
+    lados = Math.min(lados, l);
+  }
+  // Una fila de más por el borde borroso.
+  const parte = (franja: number, total: number) => (franja ? 1 - (2 * (franja + 1)) / total : 1);
+  return [parte(lados, W), parte(altos, H)];
+}
+
 /**
- * El tráiler de la sugerencia. YouTube no permite poner nada encima de su reproductor ni arrancarlo donde no se ve:
- * por eso va al lado del título, con los botones debajo, y solo corre mientras la pantalla está a la vista.
+ * El tráiler de la sugerencia, detrás del título. Se asoma cuando YouTube ya escondió sus botones y vuelve la imagen
+ * mientras está detenido. Solo corre con la portada a la vista.
  */
 export function Pantalla({ video, t }: { video: string; t: Titulo }) {
-  const tela = useRef<HTMLDivElement>(null);
+  const escena = useRef<HTMLDivElement>(null);
   const marco = useRef<HTMLIFrameElement>(null);
   const aLaVista = useSignal(false);
   const encendida = useSignal(false);
-  const lista = useSignal(false);
+  const oye = useSignal(false);
   const corre = useSignal(false);
-  // La persona lo pausó tocando el propio video: no hay que volver a arrancarlo al regresar.
-  const aMano = useRef(false);
-  const pedida = useRef(false);
+  const asoma = useSignal(false);
+  const cuadro = useSignal<[number, number]>([1, 1]);
 
   const orden = (func: string, ...args: unknown[]) => marco.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), YT);
-  const andar = (si: boolean) => {
-    pedida.current = !si;
-    orden(si ? 'playVideo' : 'pauseVideo');
-  };
+  const andar = (si: boolean) => orden(si ? 'playVideo' : 'pauseVideo');
 
   useEffect(() => {
     const o = new IntersectionObserver(([e]) => (aLaVista.value = e.intersectionRatio >= 0.5), { threshold: [0, 0.5, 1] });
-    o.observe(tela.current!);
-    const visible = () => (document.hidden ? andar(false) : aLaVista.value && automatico.value && !aMano.current && andar(true));
-    document.addEventListener('visibilitychange', visible);
+    o.observe(escena.current!);
+    const alCambiar = () => (document.hidden ? andar(false) : aLaVista.value && automatico.value && andar(true));
+    document.addEventListener('visibilitychange', alCambiar);
 
+    let medido = '';
+    const medir = (id?: string) => {
+      if (!id || id === medido) return;
+      medido = id;
+      void sinFranjas(id).then((r) => (cuadro.value = r)).catch(() => {});
+    };
+    if (video.length === 11) medir(video);
+
+    let reloj = 0;
+    let duracion = 0;
+    const asomar = () => {
+      clearTimeout(reloj);
+      asoma.value = false;
+      reloj = window.setTimeout(() => (asoma.value = corre.value), ASOMO);
+    };
     const oir = (e: MessageEvent) => {
       if (e.origin !== YT || e.source !== marco.current?.contentWindow) return;
       const m = JSON.parse(e.data);
-      if (!lista.value) {
-        lista.value = true;
+      if (!oye.value) {
+        oye.value = true;
         orden('addEventListener', 'onError');
         if (conSonido.value) orden('unMute');
       }
       if (m.event === 'onError') rotos.value = new Set([...rotos.value, video]);
-      const estado = m.info?.playerState;
-      if (typeof estado !== 'number') return;
+      const i = m.info ?? {};
+      medir(i.videoData?.video_id);
+      duracion = i.duration || duracion;
+      // Antes del final vuelve a empezar: así no salen los videos que YouTube recomienda al terminar.
+      if (duracion > 20 && i.currentTime > duracion - 1.5) {
+        orden('seekTo', 0, true);
+        asomar();
+      }
+      if (typeof i.playerState !== 'number') return;
       // 1 corre, 2 pausado, 3 cargando.
-      corre.value = estado === 1 || estado === 3;
-      if (estado === 1) aMano.current = pedida.current = false;
-      if (estado === 2 && !pedida.current) aMano.current = true;
+      if (i.playerState === 1 && !corre.value) {
+        corre.value = true;
+        // Los subtítulos taparían el título de la página.
+        orden('unloadModule', 'captions');
+        asomar();
+      } else if (i.playerState !== 1 && i.playerState !== 3) corre.value = asoma.value = false;
     };
     addEventListener('message', oir);
     return () => {
       o.disconnect();
-      document.removeEventListener('visibilitychange', visible);
+      clearTimeout(reloj);
+      document.removeEventListener('visibilitychange', alCambiar);
       removeEventListener('message', oir);
     };
   }, []);
@@ -68,43 +122,37 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
   useSignalEffect(() => {
     // Detrás de una ficha abierta tampoco se ve.
     const debe = aLaVista.value && ruta.value.abierto === null && !ruta.value.slug && !cuentasAbiertas.value && automatico.value;
-    if (!encendida.peek()) {
-      if (debe) encendida.value = true;
-    } else if (!debe) andar(false);
-    else if (!aMano.current) andar(true);
+    if (encendida.peek()) andar(debe);
+    else if (debe) encendida.value = true;
   });
 
-  // El reproductor empieza a contar lo que hace cuando se le saluda, y no avisa cuándo está listo para oír.
+  // El reproductor cuenta lo que hace solo después de que se le saluda, y no avisa cuándo está listo para oír.
   useEffect(() => {
-    if (!encendida.value || lista.value) return;
+    if (!encendida.value || oye.value) return;
     const r = setInterval(() => marco.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), YT), 250);
     return () => clearInterval(r);
-  }, [encendida.value, lista.value]);
+  }, [encendida.value, oye.value]);
 
-  const opciones = `autoplay=1&mute=1&controls=0&playsinline=1&rel=0&iv_load_policy=3&cc_lang_pref=es&disablekb=1&hl=es&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`;
+  const opciones = `autoplay=1&mute=1&controls=0&playsinline=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&hl=es&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`;
   const u = video.length === 11 ? `${YT}/embed/${video}?loop=1&playlist=${video}&${opciones}` : `${YT}/embed/videoseries?list=${video}&start=100&${opciones}`;
   const alternar = () => {
-    const si = !corre.value;
-    automatico.value = si;
-    guardarLocal('trailer', si);
-    aMano.current = false;
-    if (encendida.value) andar(si);
-    else if (si) encendida.value = true;
+    automatico.value = !automatico.value;
+    guardarLocal('trailer', automatico.value);
   };
+  const [ancho, alto] = cuadro.value;
   return (
-    <div class="funcion">
-      <div class="tela" ref={tela}>
-        <img src={t.fondo} alt="" />
-        {encendida.value && <iframe ref={marco} class={lista.value ? 'lista' : ''} src={u} title={`Tráiler de ${t.t}`} allow="autoplay; encrypted-media; picture-in-picture" tabIndex={-1} />}
+    <>
+      <div class={`fondo-video${asoma.value ? ' asoma' : ''}`} ref={escena} style={{ '--ancho-util': ancho, '--alto-util': alto }}>
+        {encendida.value && <iframe ref={marco} src={u} title={`Tráiler de ${t.t}`} allow="autoplay; encrypted-media" tabIndex={-1} />}
       </div>
       <p class="mandos">
-        <button class="enlace" onClick={alternar}><Icono n={corre.value ? 'pausa' : 'ver'} />{corre.value ? 'Pausar' : 'Reproducir tráiler'}</button>
-        {encendida.value && (
-          <button class="enlace" aria-pressed={conSonido.value} onClick={() => orden((conSonido.value = !conSonido.value) ? 'unMute' : 'mute')}>
-            <Icono n={conSonido.value ? 'sonido' : 'mudo'} />{conSonido.value ? 'Quitar sonido' : 'Poner sonido'}
+        <button class="redondo" aria-label={automatico.value ? 'Pausar tráiler' : 'Reproducir tráiler'} title={automatico.value ? 'Pausar' : 'Reproducir tráiler'} onClick={alternar}><Icono n={automatico.value ? 'pausa' : 'ver'} /></button>
+        {automatico.value && (
+          <button class="redondo" aria-label={conSonido.value ? 'Quitar sonido' : 'Poner sonido'} title={conSonido.value ? 'Quitar sonido' : 'Poner sonido'} onClick={() => orden((conSonido.value = !conSonido.value) ? 'unMute' : 'mute')}>
+            <Icono n={conSonido.value ? 'sonido' : 'mudo'} />
           </button>
         )}
       </p>
-    </div>
+    </>
   );
 }

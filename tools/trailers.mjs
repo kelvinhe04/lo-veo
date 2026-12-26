@@ -5,6 +5,9 @@ import { DIA, UA, enParalelo, guardar, json, leer, log } from './util.mjs';
 const DESDE = { a: 7.9, d: 8.1, p: 7.9, s: 8.3 };
 const CUENTAN = { a: ['al', 'kit', 'mal'], d: ['mdl'], p: ['imdb'], s: ['imdb'] };
 
+/** Si la nota le alcanza para salir en la portada. */
+export const alcanza = (x) => CUENTAN[x.k].some((f) => x.src[f]?.[0] >= DESDE[x.k]);
+
 /** Dice si YouTube deja ver un video fuera de su página: los borrados, bloqueados o para mayores de 18 no corren. */
 async function corre(id) {
   const r = await fetch(`https://www.youtube.com/embed/${id}?hl=en`, {
@@ -25,7 +28,7 @@ export async function recolectarTrailers(titulos) {
   const t = {};
   const cola = [];
   for (const x of titulos) {
-    if (!x.fondo || x.est === 'proximo' || !CUENTAN[x.k].some((f) => x.src[f]?.[0] >= DESDE[x.k])) continue;
+    if (!x.fondo || x.est === 'proximo' || !alcanza(x)) continue;
     const clave = `${x.k}:${x.id}`;
     const a = antes[clave];
     if (a) t[clave] = a;

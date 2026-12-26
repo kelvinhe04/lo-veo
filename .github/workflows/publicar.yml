@@ -20,7 +20,7 @@ concurrency:
 jobs:
   publicar:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 32
     environment:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
@@ -42,7 +42,7 @@ jobs:
 
       - name: Recolectar
         run: node tools/recolectar.mjs
-        timeout-minutes: 16
+        timeout-minutes: 22
         # Si una fuente falla se publica igual, con lo último que se tenía.
         continue-on-error: true
 

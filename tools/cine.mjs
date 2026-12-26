@@ -338,12 +338,16 @@ function elegir(mapa, k, votos) {
   ];
 }
 
+// Se sube cuando cambia qué se recolecta, para que el bloque diario corra de una vez y no al día siguiente.
+const RECETA = 2;
+
 export async function recolectarCine() {
-  const [pp, ps, anime, drama] = await Promise.all(['peliculas', 'series', 'anime', 'drama'].map((n) => leer(`${n}.json`, { titulos: [] })));
+  const [pp, ps, anime, mas, drama] = await Promise.all(['peliculas', 'series', 'anime', 'anime-mas', 'drama'].map((n) => leer(`${n}.json`, { titulos: [] })));
+  anime.titulos.push(...mas.titulos);
   let peliculas = pp.titulos;
   let series = ps.titulos;
 
-  if (pp.dia !== DIA || ps.dia !== DIA || !(await leer('trailers.json', null))) {
+  if (pp.dia !== DIA || ps.dia !== DIA || pp.receta !== RECETA || !(await leer('trailers.json', null))) {
     const [cp, cs, votos, libres] = await Promise.all([
       catalogo('p'),
       catalogo('s'),
@@ -416,8 +420,9 @@ export async function recolectarCine() {
       for (const [i, x] of partes.entries()) await guardar(`detalle-${l[0].k}-${i}.json`, x);
     }
     pp.dia = ps.dia = DIA;
+    pp.receta = RECETA;
   }
-  await guardar('peliculas.json', { gen: AHORA, dia: pp.dia, titulos: peliculas });
+  await guardar('peliculas.json', { gen: AHORA, dia: pp.dia, receta: pp.receta, titulos: peliculas });
   for (const t of series) estadoSerie(t);
   await guardar('series.json', { gen: AHORA, dia: ps.dia, titulos: series });
 

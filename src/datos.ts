@@ -90,6 +90,14 @@ async function cargarArchivo(cat: Categoria): Promise<void> {
   generado.value = { ...generado.value, [cat]: d.gen };
 }
 
+/** El resto del catálogo de anime: miles de títulos que llegan cuando lo primero ya está en pantalla. */
+async function cargarResto(): Promise<void> {
+  await espera(2000);
+  const d = await pedir(`./data/anime-mas.json?v=${Math.floor(Date.now() / 3600000)}`, {}, 60000);
+  const vacio = { eps: null, dur: null, prox: null, ini: null, fin: null, gen: [], pop: 0 };
+  agregar(d.titulos.filter((t: Titulo) => !titulos.value.has(claveDe(t))).map((t: Titulo) => ({ ...vacio, ...t })));
+}
+
 const pedidas = new Map<Categoria, Promise<void>>();
 /** Trae una categoría la primera vez que hace falta. */
 export function cargar(cat: Categoria): Promise<void> {
@@ -101,6 +109,8 @@ async function traerCategoria(cat: Categoria): Promise<void> {
   try {
     await cargarArchivo(cat);
     carga.value = { ...carga.value, [cat]: 'lista' };
+    // Sin este archivo la lista funciona igual, solo que más corta.
+    if (cat === 'anime') void cargarResto().catch(() => {});
   } catch {
     // Sin archivo todavía hay anime: AniList responde directo al navegador.
     try {

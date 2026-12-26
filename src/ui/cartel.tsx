@@ -1,4 +1,5 @@
 import { useSignal } from '@preact/signals';
+import { useEffect } from 'preact/hooks';
 import { trailerDe } from '../datos';
 import { claveDe, completoAqui, deCategoria, donde, enlaceTitulo, esGratis, pais, seVeAqui } from '../estado';
 import { lista } from '../lista';
@@ -36,6 +37,13 @@ const posterGrande = (u: string) => u.replace('/cover/medium/', '/cover/large/')
 export function Cartel() {
   const elegida = useSignal<{ clave: string; vistas: string[] } | null>(null);
   const l = candidatos();
+  const primera = l[0] && claveDe(l[0]);
+  // Los datos llegan por partes: una vez que la sugerencia se asienta, lo que llegue después no la cambia.
+  useEffect(() => {
+    if (!primera) return;
+    const r = setTimeout(() => (elegida.value ??= { clave: primera, vistas: [] }), 1500);
+    return () => clearTimeout(r);
+  }, [primera]);
   if (!l.length) return <section class="cartel vacia" aria-hidden="true" />;
   const t = l.find((x) => claveDe(x) === elegida.value?.clave) ?? l[0];
   const clave = claveDe(t);
@@ -51,9 +59,9 @@ export function Cartel() {
   };
   // Un nombre corto se escribe ancho y uno largo se angosta, para que todos llenen parecido.
   const largo = t.t.length + 7;
-  const ancho = Math.round(Math.max(68, Math.min(140, 175 - largo * 2.4)) * (video ? 0.86 : 1));
+  const ancho = Math.round(Math.max(68, Math.min(140, 175 - largo * 2.4)));
   return (
-    <section class={`cartel${video ? ' con-video' : ''}`} aria-label="Sugerencia">
+    <section class="cartel" aria-label="Sugerencia">
       <picture key={t.fondo}>
         {/* En un teléfono una imagen ancha se recorta hasta no reconocerse: ahí va el póster. */}
         <source media="(max-width: 760px)" srcset={posterGrande(t.img)} />

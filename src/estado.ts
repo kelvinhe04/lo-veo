@@ -125,6 +125,14 @@ export const filtrar = (p: Partial<Filtros>) =>
   (filtros.value = { ...filtros.value, [ruta.value.cat]: { ...filtro.value, ...p } });
 export const quitarFiltros = () => filtrar(LIMPIOS);
 
+/** Cómo se acomodan los títulos dentro de cada tier. */
+export type Orden = 'conocidos' | 'nota';
+export const orden = signal<Orden>(leerLocal<Orden>('orden', 'conocidos'));
+export const ordenar = (o: Orden) => {
+  orden.value = o;
+  guardarLocal('orden', o);
+};
+
 // ------------------------------------------------------------ reloj
 
 const seg = () => Math.floor(Date.now() / 1000);

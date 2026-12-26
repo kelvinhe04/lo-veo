@@ -6,6 +6,7 @@
 import { mkdir } from 'node:fs/promises';
 import { CAMPOS, deAnilist, deMdl, fechaMdl } from '../src/comun.js';
 import { recolectarCine } from './cine.mjs';
+import { alcanza } from './trailers.mjs';
 import { AHORA, CARPETA, DIA, DIAS_HISTORIAL, HORA, enParalelo, espera, guardar, json, leer, limpio, log } from './util.mjs';
 
 // ---------------------------------------------------------------- anime
@@ -27,6 +28,21 @@ function temporadas() {
   return [-1, 0, 1].map((x) => ({ season: nombres[(i + x) % 4], year: Math.floor((i + x) / 4) }));
 }
 
+/** Una página de 50 anime. AniList permite 30 consultas por minuto. */
+async function paginaAnime(filtro, pagina) {
+  const inicio = Date.now();
+  try {
+    const d = await anilist(
+      `query($p:Int){Page(page:$p,perPage:50){pageInfo{hasNextPage} media(type:ANIME,isAdult:false,${filtro}){${CAMPOS}}}}`,
+      { p: pagina },
+    );
+    return { hayMas: d.Page.pageInfo.hasNextPage, media: d.Page.media.filter((m) => m.format !== 'MUSIC') };
+  } finally {
+    await espera(Math.max(0, 2100 - (Date.now() - inicio)));
+  }
+}
+
+/** Lo que se ve primero: lo que está al aire, lo que viene, lo más popular y lo mejor calificado. */
 async function recolectarAnime() {
   const previo = await leer('anime.json', { titulos: [] });
   const mapa = new Map(previo.titulos.map((t) => [t.id, t]));
@@ -45,14 +61,8 @@ async function recolectarAnime() {
   const vistos = new Set();
   let fallos = 0;
   for (const [filtro, pagina] of consultas) {
-    const inicio = Date.now();
     try {
-      const d = await anilist(
-        `query($p:Int){Page(page:$p,perPage:50){media(type:ANIME,isAdult:false,${filtro}){${CAMPOS}}}}`,
-        { p: pagina },
-      );
-      for (const m of d.Page.media) {
-        if (m.format === 'MUSIC') continue;
+      for (const m of (await paginaAnime(filtro, pagina)).media) {
         vistos.add(m.id);
         mapa.set(m.id, deAnilist(m, mapa.get(m.id)));
       }
@@ -60,8 +70,6 @@ async function recolectarAnime() {
       fallos++;
       log('  fallo:', e.message);
     }
-    // AniList permite 30 consultas por minuto.
-    await espera(Math.max(0, 2100 - (Date.now() - inicio)));
   }
   log(`anime: ${vistos.size} títulos de AniList, ${fallos} consultas fallidas`);
   // Si algo falló se conserva lo anterior; si no, salen los que ya no aparecen en ninguna lista.
@@ -70,7 +78,61 @@ async function recolectarAnime() {
   await Promise.all([sumarKitsu(titulos, previo), sumarMal(titulos, previo)]);
   const salida = { gen: AHORA, kitDia: previo.kitDia, malDia: previo.malDia, titulos };
   await guardar('anime.json', salida);
+  const puestos = new Set(titulos.map((t) => t.id));
+  await recolectarResto(puestos, [...mapa.values()].filter((t) => !puestos.has(t.id)));
   return titulos;
+}
+
+// El resto del catálogo: todo anime que más de mil personas tienen en su lista de AniList. Son muchos para leerlos
+// en cada pasada, así que van por tramos de años: primero los que falten y después el que lleve más tiempo sin leer.
+const GENTE = 1000;
+const TRAMOS = [1900, 1990, 1998, 2003, 2006, 2009, 2012, 2014, 2016, 2018, 2020, 2022, 2024, new Date().getUTCFullYear() + 5];
+
+/** `salen` son los que dejaron la lista principal en esta pasada: se quedan en el resto hasta que toque su tramo. */
+async function recolectarResto(puestos, salen) {
+  const previo = await leer('anime-mas.json', { tramos: {}, titulos: [] });
+  const mapa = new Map([...salen, ...previo.titulos].map((t) => [t.id, t]));
+  const de = (t) => (t.ini ? TRAMOS.findLast((a) => a <= Number(t.ini.slice(0, 4))) : 0);
+  const todos = [
+    // Lo anunciado que todavía no tiene fecha no cae en ningún año.
+    { desde: 0, cuales: 'status:NOT_YET_RELEASED' },
+    ...TRAMOS.slice(0, -1).map((desde, i) => ({ desde, cuales: `startDate_greater:${desde * 10000 - 1},startDate_lesser:${TRAMOS[i + 1] * 10000}` })),
+  ].map((x) => ({ ...x, leido: previo.tramos[x.desde] ?? 0 }));
+  const nuevos = todos.filter((x) => !x.leido);
+  const tocan = nuevos.length ? nuevos : todos.sort((a, b) => a.leido - b.leido).slice(0, 1);
+  // Con tope de tiempo: lo que falte sigue en la próxima pasada.
+  const limite = Date.now() + 9 * 60000;
+  const kitsu = [];
+  for (const { desde, cuales } of tocan) {
+    if (Date.now() > limite) break;
+    const filtro = `popularity_greater:${GENTE},${cuales},sort:POPULARITY_DESC`;
+    const l = [];
+    try {
+      for (let p = 1, hayMas = true; hayMas && p <= 100; p++) {
+        const r = await paginaAnime(filtro, p);
+        hayMas = r.hayMas;
+        l.push(...r.media.map((m) => deAnilist(m, mapa.get(m.id))));
+      }
+    } catch (e) {
+      log('  fallo:', e.message);
+      continue;
+    }
+    for (const t of mapa.values()) if (de(t) === desde) mapa.delete(t.id);
+    for (const t of l) mapa.set(t.id, t);
+    previo.tramos[desde] = AHORA;
+    kitsu.push(sumarKitsu(l, { kitDia: 0 }).catch((e) => log('  fallo:', e.message)));
+  }
+  await Promise.all(kitsu);
+  const titulos = [...mapa.values()].filter((t) => !puestos.has(t.id)).map(ligero);
+  await guardar('anime-mas.json', { gen: AHORA, tramos: previo.tramos, titulos });
+  log(`anime: ${titulos.length} títulos más en el resto del catálogo, ${tocan.length} tramos leídos`);
+}
+
+/** Sin los campos vacíos, y sin imagen ancha ni tráiler si no puede salir en la portada: la ficha los pide al abrirse. */
+function ligero(t) {
+  const { k, tend, fondo, tra, ...x } = t;
+  if (alcanza(t)) Object.assign(x, { fondo, tra });
+  return Object.fromEntries([['k', k], ...Object.entries(x).filter(([, v]) => v !== null && v !== undefined)]);
 }
 
 const votosKitsu = (a) => Object.values(a.ratingFrequencies ?? {}).reduce((s, n) => s + Number(n), 0);

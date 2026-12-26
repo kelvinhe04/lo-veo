@@ -28,18 +28,40 @@ export function iniciarPuntero(): void {
   let sobre: HTMLElement | null = null;
   let dentro = false;
   let buscar = false;
+  // Distancia entre el puntero y la etiqueta.
+  let dx = 20;
+  let dy = 18;
+  let adios = 0;
+  const visible = () => disco.classList.contains('visible');
+  const apagar = () => {
+    clearTimeout(adios);
+    adios = 0;
+    disco.classList.remove('visible');
+  };
 
   const pintar = () => {
     pedido = 0;
     if (buscar) sobre = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-nota]') ?? null;
     buscar = false;
     if (!sobre?.isConnected || !punteroPropio.value) sobre = null;
-    disco.classList.toggle('visible', !!sobre);
-    if (!sobre) return;
-    // Cerca del borde derecho o de abajo cambia de lado para no salirse.
-    const dx = x > innerWidth - 130 ? -96 : 20;
-    const dy = y > innerHeight - 90 ? -66 : 18;
-    disco.style.transform = `translate(${x + dx}px, ${y + dy}px)`;
+    // Cerca del borde derecho o de abajo se pasa al otro lado para no salirse, deslizándose.
+    const haciaX = x > innerWidth - 130 ? -96 : 20;
+    const haciaY = y > innerHeight - 90 ? -66 : 18;
+    const paso = visible() ? 0.28 : 1;
+    dx += (haciaX - dx) * paso;
+    dy += (haciaY - dy) * paso;
+    if (Math.abs(haciaX - dx) + Math.abs(haciaY - dy) > 0.5) pedir();
+    // Con translate y no con transform: así, al encogerse, se queda junto al puntero.
+    disco.style.translate = `${x + dx}px ${y + dy}px`;
+    if (!sobre) {
+      if (!dentro || !punteroPropio.value) apagar();
+      // Entre un póster y el siguiente hay un espacio: espera un momento por si llega a otro.
+      else if (visible()) adios ||= window.setTimeout(apagar, 140);
+      return;
+    }
+    clearTimeout(adios);
+    adios = 0;
+    disco.classList.add('visible');
     const { tier = '', nota: n = '' } = sobre.dataset;
     disco.dataset.t = tier;
     letra.textContent = tier;

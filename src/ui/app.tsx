@@ -88,7 +88,7 @@ function Buscador() {
     .filter((t) => normal(t.t).includes(texto) || (t.t2 && normal(t.t2).includes(texto)))
     .sort((a, b) => empieza(b) - empieza(a) || votos(b) - votos(a));
   // Primero la categoría abierta; de las otras, solo unos pocos.
-  const locales = [...todos.filter((t) => t.k === k).slice(0, 7), ...todos.filter((t) => t.k !== k).slice(0, 5)];
+  const locales = [...todos.filter((t) => t.k === k).slice(0, 12), ...todos.filter((t) => t.k !== k).slice(0, 5)];
   const ids = new Set(locales.map(claveDe));
   const otros = fuera.value.q === texto ? fuera.value.l.filter((t) => !ids.has(claveDe(t))) : [];
 

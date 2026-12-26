@@ -2,7 +2,7 @@ import { useSignal } from '@preact/signals';
 import { useEffect } from 'preact/hooks';
 import { mostrar } from '../datos';
 import { porId } from '../categorias';
-import { PAISES_VER, claveDe, deCategoria, enlaceTitulo, esGratis, filtrar, filtro, minuto, pais, quitarFiltros, ruta } from '../estado';
+import { PAISES_VER, claveDe, deCategoria, enlaceTitulo, esGratis, filtrar, filtro, minuto, orden, ordenar, pais, quitarFiltros, ruta, type Orden } from '../estado';
 import { lista } from '../lista';
 import { CORTES, MINIMO, nota, tier, votos } from '../puntaje';
 import { cuenta, dec, epCorto, falta, genero as nombreGenero, nombrePais, nf } from '../texto';
@@ -34,7 +34,7 @@ export function Tiers() {
   const grupos: Record<Tier, [Titulo, number][]> = { S: [], A: [], B: [], C: [], D: [], '-': [] };
   for (const t of todos) grupos[tier(t)].push([t, nota(t) ?? 0]);
   for (const k of Object.keys(grupos) as Tier[])
-    grupos[k].sort((a, b) => (k === '-' ? b[0].pop - a[0].pop : b[1] - a[1] || votos(b[0]) - votos(a[0])));
+    grupos[k].sort((a, b) => (k === '-' || orden.value === 'conocidos' ? b[0].pop - a[0].pop : b[1] - a[1] || votos(b[0]) - votos(a[0])));
 
   const cortes = CORTES[porId[ruta.value.cat].k];
   const filas = [...cortes.map(([t]) => t), '-' as Tier].map((t) => ({ t, l: grupos[t].slice(0, (abiertos.value[t] ?? 0) + PRIMEROS[t]) }));
@@ -186,14 +186,22 @@ export function Filtros() {
         <option value="">Origen</option>
         {origenes.map(([o, n]) => <option key={o} value={o}>{n}</option>)}
       </select>
-      <label class="casilla">
-        <input type="checkbox" checked={f.gratis} onChange={(e) => filtrar({ gratis: e.currentTarget.checked })} />
-        Gratis en {PAISES_VER[pais.value]}
-      </label>
-      <label class="casilla">
-        <input type="checkbox" checked={f.sinVistos} onChange={(e) => filtrar({ sinVistos: e.currentTarget.checked })} />
-        Ocultar lo que ya vi
-      </label>
+      {ruta.value.vista === 'tiers' && (
+        <select aria-label="Orden dentro de cada tier" value={orden.value} onChange={(e) => ordenar(e.currentTarget.value as Orden)}>
+          <option value="conocidos">Más conocidos</option>
+          <option value="nota">Mejor nota</option>
+        </select>
+      )}
+      <div class="casillas">
+        <label class="casilla">
+          <input type="checkbox" checked={f.gratis} onChange={(e) => filtrar({ gratis: e.currentTarget.checked })} />
+          Gratis en {PAISES_VER[pais.value]}
+        </label>
+        <label class="casilla">
+          <input type="checkbox" checked={f.sinVistos} onChange={(e) => filtrar({ sinVistos: e.currentTarget.checked })} />
+          Ocultar lo que ya vi
+        </label>
+      </div>
       {activos && <button class="enlace" onClick={quitarFiltros}>Quitar filtros</button>}
     </div>
   );

@@ -42,6 +42,7 @@ const pruebas = {
     await p.waitForTimeout(200);
     ok('Escape cierra y vuelve', (await p.evaluate(() => location.hash)) === '#/anime' && !(await p.locator('.ficha').evaluate((x) => x.open)));
     await p.getByRole('link', { name: /Mi lista/ }).click();
+    await p.locator('.milista li').first().waitFor({ timeout: 5000 }).catch(() => {});
     ok('aparece en Mi lista', (await p.locator('.milista li').count()) === 1, await p.locator('.milista .nuevos').innerText().catch(() => 'sin pendientes'));
     await p.locator('.milista').getByRole('button', { name: /Sumar un episodio/ }).click();
     e = Object.values(await lista(p))[0];
@@ -129,16 +130,19 @@ const pruebas = {
       const p = await abrir(`#/${cat}`);
       const corre = await hasta(p, (e) => e.corre && e.mudo && e.seg > 0.5);
       ok(`${cat}: el tráiler arranca solo y sin sonido`, corre, `${await p.locator('.pregunta h2').innerText()} ${(await estado(p)).id.slice(0, 70)}`);
-      const tapado = await p.evaluate(() => {
-        const r = document.querySelector('.tela iframe').getBoundingClientRect();
-        const mal = [];
-        for (let i = 1; i < 20; i++) for (let j = 1; j < 12; j++) {
-          const e = document.elementFromPoint(r.left + (r.width * i) / 20, r.top + (r.height * j) / 12);
-          if (e?.tagName !== 'IFRAME') mal.push(e?.className ?? 'nada');
-        }
-        return [...new Set(mal)].join();
+      const asoma = await p.waitForSelector('.fondo-video.asoma', { timeout: 12000 }).then(() => true, () => false);
+      const limpio = await p.frames().find((x) => /youtube/.test(x.url()))?.evaluate(() => !!document.querySelector('.html5-video-player.ytp-autohide'));
+      ok(`${cat}: se asoma ya sin los botones de YouTube`, asoma && limpio);
+      const m = await p.evaluate(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const [c, v, g] = [r('.cartel'), r('.fondo-video iframe'), r('.pestanas')];
+        const e = getComputedStyle(document.querySelector('.fondo-video'));
+        // Lo que queda del cuadro sin las franjas negras tiene que cubrir la portada entera.
+        const w = v.width * e.getPropertyValue('--ancho-util');
+        const h = v.height * e.getPropertyValue('--alto-util');
+        return { cubre: w >= c.width - 1 && h >= c.height - 1, llena: Math.abs(g.bottom - innerHeight) < 12, util: [e.getPropertyValue('--ancho-util'), e.getPropertyValue('--alto-util')].map((x) => Number(x).toFixed(2)).join(' x ') };
       });
-      ok(`${cat}: nada tapa el reproductor`, !tapado, tapado);
+      ok(`${cat}: llena la pantalla detrás del título`, m.cubre && m.llena, `parte útil ${m.util}`);
     }));
     const p = await abrir('#/anime');
     await hasta(p, (e) => e.corre && e.seg > 0.5);
@@ -155,12 +159,12 @@ const pruebas = {
     ok('se pausa al bajar', await hasta(p, (e) => !e.corre, 6000));
     await p.evaluate(() => scrollTo(0, 0));
     await hasta(p, (e) => e.corre, 8000);
-    await p.getByRole('button', { name: 'Pausar' }).click();
-    ok('el botón lo pausa', await hasta(p, (e) => !e.corre, 6000));
+    await p.getByRole('button', { name: 'Pausar tráiler' }).click();
+    ok('el botón lo pausa y vuelve la imagen', (await hasta(p, (e) => !e.corre, 6000)) && (await p.locator('.fondo-video.asoma').count()) === 0);
     await p.reload();
-    await p.waitForSelector('.tela');
+    await p.waitForSelector('.fondo-video', { state: 'attached' });
     await p.waitForTimeout(3000);
-    ok('recuerda que lo pausaron', (await p.locator('.tela iframe').count()) === 0);
+    ok('recuerda que lo pausaron', (await p.locator('.fondo-video iframe').count()) === 0);
     await p.getByRole('button', { name: 'Reproducir tráiler' }).click();
     ok('vuelve a correr al pedirlo', await hasta(p, (e) => e.corre));
 
@@ -171,14 +175,14 @@ const pruebas = {
     await q.route('**/data/anime.json*', async (r) => { const d = await (await r.fetch()).json(); for (const t of d.titulos) t.tra = 'aaaaaaaaaaa'; await r.fulfill({ json: d }); });
     await q.route('**/data/aqui.json*', (r) => r.fulfill({ json: {} }));
     await q.goto(`${BASE}#/anime`);
-    await q.waitForSelector('.cartel.con-video');
-    ok('un tráiler roto deja la imagen', await q.waitForSelector('.cartel:not(.con-video) .telon', { timeout: 15000 }).then(() => true, () => false));
+    await q.waitForSelector('.fondo-video', { state: 'attached' });
+    ok('un tráiler roto deja la imagen', await q.waitForSelector('.cartel:not(:has(.fondo-video)) .telon', { timeout: 15000 }).then(() => true, () => false));
     const calma = await nav.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     const c = await calma.newPage();
     await c.goto(`${BASE}#/anime`);
-    await c.waitForSelector('.tela');
+    await c.waitForSelector('.fondo-video', { state: 'attached' });
     await c.waitForTimeout(2500);
-    ok('no arranca solo si se pidió menos movimiento', (await c.locator('.tela iframe').count()) === 0);
+    ok('no arranca solo si se pidió menos movimiento', (await c.locator('.fondo-video iframe').count()) === 0);
   },
   async gratis() {
     const leer = async (n) => (await fetch(`${BASE}data/${n}.json`)).json();
@@ -235,6 +239,34 @@ const pruebas = {
     await p.mouse.move(c.x + 40, c.y + 60, { steps: 3 });
     await p.waitForTimeout(300);
     ok('la nota acompaña al puntero', /^S\s*\d\.\d$/.test(await p.locator('.disco.visible').innerText()), (await p.locator('.disco').innerText()).replace(/\s+/g, ' '));
+    // De una fila a la siguiente, y parado en el espacio entre las dos, la etiqueta no se separa del puntero.
+    const paso = await p.evaluate(() => {
+      scrollTo(0, document.querySelector('.tier.tS').getBoundingClientRect().top + scrollY - 100);
+      const l = [...document.querySelectorAll('.tS .poster')].map((x) => x.getBoundingClientRect());
+      const b = l.find((x) => x.top >= l[0].bottom && Math.abs(x.left - l[0].left) < 5);
+      const reg = (window.reg = []);
+      const m = { x: 0, y: 0 };
+      addEventListener('pointermove', (e) => ([m.x, m.y] = [e.clientX, e.clientY]), true);
+      const d = document.querySelector('.disco');
+      (function mirar() {
+        const r = d.getBoundingClientRect();
+        reg.push([Number(getComputedStyle(d).opacity), Math.hypot(r.left - m.x, r.top - m.y)]);
+        requestAnimationFrame(mirar);
+      })();
+      return { x: l[0].left + 60, desde: l[0].bottom - 60, hueco: (l[0].bottom + b.top) / 2, hasta: b.top + 60 };
+    });
+    const bajar = async (a, b) => { for (let y = a; y <= b; y += 6) { await p.mouse.move(paso.x, y); await p.waitForTimeout(8); } };
+    await p.mouse.move(paso.x, paso.desde);
+    await p.waitForTimeout(400);
+    await p.evaluate(() => (reg.length = 0));
+    await bajar(paso.desde, paso.hasta);
+    const cruce = await p.evaluate(() => reg.slice());
+    ok('la nota no parpadea entre filas', cruce.length > 10 && cruce.every(([o, d]) => o > 0.95 && d < 60), `${cruce.length} cuadros, hasta ${Math.round(Math.max(...cruce.map((r) => r[1])))} px`);
+    await bajar(paso.desde, paso.hueco);
+    await p.evaluate(() => (reg.length = 0));
+    await p.waitForTimeout(700);
+    const quieto = await p.evaluate(() => reg.slice());
+    ok('se apaga en su sitio si no hay nada debajo', quieto.at(-1)[0] === 0 && quieto.every(([, d]) => d < 60), `hasta ${Math.round(Math.max(...quieto.map((r) => r[1])))} px`);
     const calor = () => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--calor').trim());
     const arriba = await calor();
     await p.locator('.tB h2').scrollIntoViewIfNeeded();
@@ -243,6 +275,31 @@ const pruebas = {
     ok('la barra cambia con el tier', (await calor()) !== arriba && (await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pista'))).includes('gradient'), `${arriba} -> ${await calor()}`);
     await p.getByRole('button', { name: /puntero/i }).click();
     ok('se puede volver al puntero normal', !/url\(/.test(await p.evaluate(() => getComputedStyle(document.body).cursor)));
+  },
+  async catalogo() {
+    const p = await abrir('#/anime');
+    const visto = (t) => p.locator('.tier .poster', { hasText: t }).first().isVisible();
+    ok('Naruto y Shippuden se ven sin abrir nada', (await visto(/^\D*Naruto\b(?!:)/)) && (await visto('Naruto: Shippuden')));
+    const total = async () => (await p.locator('.tier header p:last-child').allInnerTexts()).reduce((s, x) => s + Number(x.replace(/\D/g, '')), 0);
+    const antes = await total();
+    const primeros = () => p.locator('.tier.tS .poster').evaluateAll((l) => l.slice(0, 6).map((x) => x.getAttribute('href')).join());
+    const fila = await primeros();
+    const portada = await p.locator('.cartel h2').innerText();
+    await p.waitForFunction(() => [...document.querySelectorAll('.tier header p:last-child')].reduce((s, x) => s + Number(x.textContent.replace(/\D/g, '')), 0) > 5000, null, { timeout: 30000 });
+    ok('llega el catálogo completo', true, `${antes} -> ${await total()} títulos`);
+    ok('nada se mueve cuando llega', (await primeros()) === fila && (await p.locator('.cartel h2').innerText()) === portada, portada);
+    await p.fill('.buscador input', 'naruto');
+    await p.waitForTimeout(300);
+    const l = await p.locator('.resultados b').allInnerTexts();
+    ok('el buscador trae también sus películas', l.filter((x) => /naruto/i.test(x)).length >= 6, l.join(' | '));
+    await p.keyboard.press('Escape');
+    const notas = () => p.locator('.tier.tA .poster .nota').evaluateAll((x) => x.map((y) => Number(y.textContent.replace(',', '.'))));
+    await p.getByLabel('Orden dentro de cada tier').selectOption('nota');
+    const n = await notas();
+    ok('se puede ordenar por nota', n.length > 10 && n.every((x, i) => !i || x <= n[i - 1]), n.slice(0, 8).join(' '));
+    await p.reload();
+    await p.waitForSelector('.tier .poster');
+    ok('recuerda el orden elegido', (await p.getByLabel('Orden dentro de cada tier').inputValue()) === 'nota');
   },
   async peliculas() {
     const p = await abrir('#/peliculas/t/111161');

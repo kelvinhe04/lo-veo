@@ -7,8 +7,9 @@ Tier lists de anime, C-dramas, películas y series con los votos de la gente, pa
 ## Qué hace
 
 - **Cuatro categorías separadas**: anime, C-drama, películas y series, cada una con su tier list, tabla, calendario y lista personal.
+- **Catálogo completo de anime.** Todo lo que más de mil personas tienen en su lista de AniList, unos diez mil títulos con sus películas y especiales. Lo que no está ahí se encuentra igual desde el buscador. Dentro de cada tier van primero los más conocidos, y se puede cambiar a la mejor nota primero.
 - **Votos al día.** En anime y C-drama se vuelven a leer mientras la página está abierta, y un título cambia de tier cuando su nota cruza el corte. En películas y series cambian una vez al día, que es cuando IMDb publica los suyos.
-- **Tráiler en la portada.** La sugerencia trae su tráiler corriendo sin sonido, con botones para pausarlo y ponerle sonido. Va al lado del título porque YouTube no permite tapar su reproductor, y se detiene cuando no está a la vista.
+- **Tráiler en la portada.** La sugerencia trae su tráiler a pantalla completa detrás del título, sin sonido y con botones para pausarlo y ponerle sonido. Se asoma cuando YouTube esconde sus controles, se agranda para dejar fuera las franjas negras y se detiene cuando no está a la vista. Las reglas de YouTube piden no poner nada encima de su reproductor; si algún día lo bloquea, queda la imagen.
 - **Ver gratis.** Episodios de canales oficiales de YouTube y clásicos de Internet Archive se reproducen dentro de la página. Lo que está gratis en otros servicios (Pluto TV, Plex, ViX, Viki…) lleva enlace directo al título, según el país. Solo entran fuentes con permiso para pasar cada título.
 - **Completo o en emisión.** Cada póster dice si ya terminó o cuánto falta para el próximo episodio. La ficha añade cada cuánto sale y cuándo terminaría.
 - **Avisos.** Notificaciones con la página abierta y archivo `.ics` para que tu calendario te avise aunque esté cerrada.
