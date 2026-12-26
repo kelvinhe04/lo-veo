@@ -339,7 +339,7 @@ function elegir(mapa, k, votos) {
 }
 
 // Se sube cuando cambia qué se recolecta, para que el bloque diario corra de una vez y no al día siguiente.
-const RECETA = 2;
+const RECETA = 3;
 
 export async function recolectarCine() {
   const [pp, ps, anime, mas, drama] = await Promise.all(['peliculas', 'series', 'anime', 'anime-mas', 'drama'].map((n) => leer(`${n}.json`, { titulos: [] })));

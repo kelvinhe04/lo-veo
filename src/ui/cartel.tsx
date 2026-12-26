@@ -12,6 +12,8 @@ import { Icono } from './piezas';
 
 /** Lo que corre en la pantalla: el tráiler, o la lista oficial de episodios si no hay. */
 function videoDe(t: Titulo): string | undefined {
+  // Si ya fallaron tres, en esta red YouTube no funciona: se queda la imagen y no se sigue probando.
+  if (rotos.value.size >= 3) return undefined;
   const clave = claveDe(t);
   // Un tráiler revisado que no sirvió viene como null; sin revisar, vale el de AniList.
   const id = clave in trailerDe.value ? trailerDe.value[clave][0] : t.tra;
@@ -37,15 +39,19 @@ const posterGrande = (u: string) => u.replace('/cover/medium/', '/cover/large/')
 export function Cartel() {
   const elegida = useSignal<{ clave: string; vistas: string[] } | null>(null);
   const l = candidatos();
-  const primera = l[0] && claveDe(l[0]);
+  const fija = l.find((x) => claveDe(x) === elegida.value?.clave);
+  // Si a la sugerencia que salió sola no le corre el tráiler, le toca a la siguiente. La que pidió la persona se queda.
+  const sirve = fija && (elegida.value!.vistas.length > 0 || videoDe(fija) || !videoDe(l[0]));
+  const actual = (sirve ? fija : l[0]) as Titulo | undefined;
+  const sale = actual && claveDe(actual);
   // Los datos llegan por partes: una vez que la sugerencia se asienta, lo que llegue después no la cambia.
   useEffect(() => {
-    if (!primera) return;
-    const r = setTimeout(() => (elegida.value ??= { clave: primera, vistas: [] }), 1500);
+    if (!sale || elegida.value?.vistas.length) return;
+    const r = setTimeout(() => (elegida.value = { clave: sale, vistas: [] }), 1500);
     return () => clearTimeout(r);
-  }, [primera]);
-  if (!l.length) return <section class="cartel vacia" aria-hidden="true" />;
-  const t = l.find((x) => claveDe(x) === elegida.value?.clave) ?? l[0];
+  }, [sale]);
+  if (!actual) return <section class="cartel vacia" aria-hidden="true" />;
+  const t = actual;
   const clave = claveDe(t);
   const v = veredicto(t);
   const g = tier(t);

@@ -9,7 +9,7 @@ Tier lists de anime, C-dramas, películas y series con los votos de la gente, pa
 - **Cuatro categorías separadas**: anime, C-drama, películas y series, cada una con su tier list, tabla, calendario y lista personal.
 - **Catálogo completo de anime.** Todo lo que más de mil personas tienen en su lista de AniList, unos diez mil títulos con sus películas y especiales. Lo que no está ahí se encuentra igual desde el buscador. Dentro de cada tier van primero los más conocidos, y se puede cambiar a la mejor nota primero.
 - **Votos al día.** En anime y C-drama se vuelven a leer mientras la página está abierta, y un título cambia de tier cuando su nota cruza el corte. En películas y series cambian una vez al día, que es cuando IMDb publica los suyos.
-- **Tráiler en la portada.** La sugerencia trae su tráiler a pantalla completa detrás del título, sin sonido y con botones para pausarlo y ponerle sonido. Se asoma cuando YouTube esconde sus controles, se agranda para dejar fuera las franjas negras y se detiene cuando no está a la vista. Las reglas de YouTube piden no poner nada encima de su reproductor; si algún día lo bloquea, queda la imagen.
+- **Tráiler en la portada.** La sugerencia trae su tráiler a pantalla completa detrás del título, sin sonido y con botones para pausarlo y ponerle sonido. Se asoma cuando YouTube esconde sus controles, se agranda para dejar fuera las franjas negras y se detiene cuando no está a la vista. Las reglas de YouTube piden no poner nada encima de su reproductor; si un tráiler falla pasa a otra sugerencia, y si YouTube los bloquea todos queda la imagen.
 - **Ver gratis.** Episodios de canales oficiales de YouTube y clásicos de Internet Archive se reproducen dentro de la página. Lo que está gratis en otros servicios (Pluto TV, Plex, ViX, Viki…) lleva enlace directo al título, según el país. Solo entran fuentes con permiso para pasar cada título.
 - **Completo o en emisión.** Cada póster dice si ya terminó o cuánto falta para el próximo episodio. La ficha añade cada cuánto sale y cuándo terminaría.
 - **Avisos.** Notificaciones con la página abierta y archivo `.ics` para que tu calendario te avise aunque esté cerrada.
@@ -36,6 +36,8 @@ La barra de desplazamiento es un mapa de la tier list, y el puntero lleva al lad
 GitHub Actions recolecta todo cada media hora (`tools/recolectar.mjs`), guarda el resultado y una foto diaria de las notas en la rama `datos`, y publica la página.
 
 Las listas de YouTube están en `datos/youtube.json` y se renuevan a mano con `node tools/youtube.mjs`: busca en canales oficiales y descarta las listas que no traen episodios completos.
+
+A los servidores de GitHub YouTube no les dice si un tráiler se deja insertar en otra página. `node tools/revisar-trailers.mjs`, corrido desde una conexión de casa, anota en `datos/trailers-no-corren.json` los que no, para que el recolector busque otro.
 
 ## Usarlo en local
 

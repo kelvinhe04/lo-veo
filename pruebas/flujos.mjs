@@ -177,6 +177,23 @@ const pruebas = {
     await q.goto(`${BASE}#/anime`);
     await q.waitForSelector('.fondo-video', { state: 'attached' });
     ok('un tráiler roto deja la imagen', await q.waitForSelector('.cartel:not(:has(.fondo-video)) .telon', { timeout: 15000 }).then(() => true, () => false));
+    // Si solo falla el de la sugerencia, le toca a otra que sí tenga video; si fallan todos, no va saltando de título en título.
+    const falso = (n) => async (r) => {
+      const d = await (await r.fetch()).json();
+      Object.keys(d.t).filter((k) => (n ? k === 'p:111161' : k[0] === 'p')).forEach((k, i) => (d.t[k] = [`aaaaaaaa${100 + i}`, d.dia]));
+      await r.fulfill({ json: d });
+    };
+    const [uno, todos] = await Promise.all([1, 0].map(async (n) => {
+      const x = await (await nav.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+      await x.route('**/data/trailers.json*', falso(n));
+      await x.goto(`${BASE}#/peliculas`);
+      return x;
+    }));
+    ok('si un tráiler falla, pasa a otra sugerencia', (await hasta(uno, (e) => e.corre && e.seg > 0.5)) && !/Sueño de fuga/.test(await uno.locator('.cartel h2').innerText()), await uno.locator('.cartel h2').innerText());
+    await todos.waitForSelector('.cartel:not(:has(.fondo-video)) .telon', { timeout: 20000 });
+    const quieta = await todos.locator('.cartel h2').innerText();
+    await todos.waitForTimeout(4000);
+    ok('si fallan todos, se queda quieta con la imagen', (await todos.locator('.cartel h2').innerText()) === quieta && (await todos.locator('.fondo-video').count()) === 0, quieta);
     const calma = await nav.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     const c = await calma.newPage();
     await c.goto(`${BASE}#/anime`);

@@ -1,15 +1,19 @@
 // Un tráiler que de verdad corra dentro de la página para cada título que puede salir en la portada (tiers S y A).
+import { readFile } from 'node:fs/promises';
 import { DIA, UA, enParalelo, guardar, json, leer, log } from './util.mjs';
 
 // Un poco por debajo del corte de A en src/puntaje.ts: la nota final mezcla varias páginas.
 const DESDE = { a: 7.9, d: 8.1, p: 7.9, s: 8.3 };
 const CUENTAN = { a: ['al', 'kit', 'mal'], d: ['mdl'], p: ['imdb'], s: ['imdb'] };
 
+// Los que YouTube no deja insertar, comprobados desde una conexión de casa con tools/revisar-trailers.mjs.
+export const NO_CORREN = new Set(JSON.parse(await readFile(new URL('../datos/trailers-no-corren.json', import.meta.url), 'utf8')));
+
 /** Si la nota le alcanza para salir en la portada. */
 export const alcanza = (x) => CUENTAN[x.k].some((f) => x.src[f]?.[0] >= DESDE[x.k]);
 
-/** Dice si YouTube deja ver un video fuera de su página: los borrados, bloqueados o para mayores de 18 no corren. */
-async function corre(id) {
+/** Dice si YouTube deja ver un video fuera de su página: los borrados, bloqueados o para mayores de 18 no corren. Sin respuesta clara, undefined. */
+export async function seInserta(id) {
   const r = await fetch(`https://www.youtube.com/embed/${id}?hl=en`, {
     headers: { ...UA, Referer: 'https://kelvinhe04.github.io/' }, signal: AbortSignal.timeout(20000),
   });
@@ -17,9 +21,24 @@ async function corre(id) {
   const estado = /previewPlayabilityStatus\\?":\{\\?"status\\?":\\?"(\w+)/.exec(h)?.[1];
   if (estado === 'OK') return true;
   if (estado === 'ERROR' || estado === 'UNPLAYABLE' || /confirm your age|age-restricted/i.test(h)) return false;
+}
+async function corre(id) {
+  if (NO_CORREN.has(id)) return false;
+  const r = await seInserta(id);
+  if (r !== undefined) return r;
   // A un servidor a veces no le muestra el reproductor. La ficha pública al menos dice si existe y se puede insertar.
   const o = await fetch(`https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=${id}`, { headers: UA, signal: AbortSignal.timeout(20000) });
   return o.ok;
+}
+
+/** Los tráilers que podría tener un título, por orden de preferencia. */
+export async function opciones(x) {
+  const ids = x.tra ? [x.tra] : [];
+  if (x.imdb) {
+    const r = await json(`https://v3-cinemeta.strem.io/meta/${x.k === 'p' ? 'movie' : 'series'}/${x.imdb}.json`, {}, 2);
+    ids.push(...(r?.meta?.trailers ?? []).map((y) => y.source));
+  }
+  return [...new Set(ids)].filter((y) => /^[\w-]{11}$/.test(y)).slice(0, 4);
 }
 
 /** Guarda {clave: [video o null, día en que se revisó]}. Lo ya revisado se conserva un mes, y lo que no tenía, diez días. */
@@ -30,7 +49,7 @@ export async function recolectarTrailers(titulos) {
   for (const x of titulos) {
     if (!x.fondo || x.est === 'proximo' || !alcanza(x)) continue;
     const clave = `${x.k}:${x.id}`;
-    const a = antes[clave];
+    const a = NO_CORREN.has(antes[clave]?.[0]) ? undefined : antes[clave];
     if (a) t[clave] = a;
     if (!a || DIA - a[1] > (a[0] ? 30 : 10)) cola.push([clave, x]);
   }
@@ -39,13 +58,8 @@ export async function recolectarTrailers(titulos) {
   const limite = Date.now() + 4 * 60000;
   const fallos = await enParalelo(cola, 8, async ([clave, x]) => {
     if (Date.now() > limite) return;
-    const ids = x.tra ? [x.tra] : [];
-    if (x.imdb) {
-      const r = await json(`https://v3-cinemeta.strem.io/meta/${x.k === 'p' ? 'movie' : 'series'}/${x.imdb}.json`, {}, 2);
-      ids.push(...(r?.meta?.trailers ?? []).map((y) => y.source));
-    }
     let bueno = null;
-    for (const id of [...new Set(ids)].filter((y) => /^[\w-]{11}$/.test(y)).slice(0, 4)) {
+    for (const id of await opciones(x)) {
       if (await corre(id)) {
         bueno = id;
         break;
