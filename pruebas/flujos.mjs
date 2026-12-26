@@ -151,7 +151,8 @@ const pruebas = {
       const p = await abrir(`#/${cat}`);
       const corre = await hasta(p, (e) => e.corre && e.mudo && e.seg > 0.5);
       ok(`${cat}: el tráiler arranca solo y sin sonido`, corre, `${await p.locator('.pregunta h2').innerText()} ${(await estado(p)).id.slice(0, 70)}`);
-      const asoma = await p.waitForSelector('.fondo-video.asoma', { timeout: 12000 }).then(() => true, () => false);
+      // YouTube a veces pone un anuncio antes: mientras dura se queda la imagen, así que aquí se espera a que pase.
+      const asoma = await p.waitForSelector('.fondo-video.asoma', { timeout: 60000 }).then(() => true, () => false);
       const a = await botones(p);
       await p.waitForTimeout(1500);
       ok(`${cat}: se asoma ya sin los botones de YouTube`, asoma && a === 0 && (await botones(p)) === 0, `${a} a la vista`);
