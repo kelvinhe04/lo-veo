@@ -6,7 +6,7 @@
 // - Wikidata + Internet Archive: películas de dominio público que se pueden ver enteras dentro de la página.
 // - datos/youtube.json: listas oficiales de YouTube (ver tools/youtube.mjs).
 //
-// Todo esto cambia una vez al día, así que las pasadas de cada media hora solo miran los episodios nuevos.
+// Todo esto cambia una vez al día, así que las demás pasadas solo miran los episodios nuevos.
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { PARTES } from '../src/comun.js';

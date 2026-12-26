@@ -4,8 +4,9 @@ on:
   push:
     branches: [main]
   schedule:
-    # Cada media hora, fuera de los minutos en punto porque ahí GitHub atrasa las tareas.
-    - cron: '12,42 * * * *'
+    # GitHub se salta la mayoría de los turnos programados: con dos por hora salían unas cinco pasadas al día.
+    # Se piden cada cinco minutos, y el primer paso descarta los que llegan demasiado pronto.
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +19,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  turno:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      toca: ${{ steps.ver.outputs.toca }}
+    steps:
+      - id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          toca=si
+          if [ "${{ github.event_name }}" = schedule ]; then
+            ultima=$(gh api "repos/${{ github.repository }}/commits/datos" --jq .commit.committer.date || echo 1970-01-01)
+            minutos=$(( ($(date +%s) - $(date -d "$ultima" +%s)) / 60 ))
+            echo "La última recolección fue hace $minutos minutos"
+            if [ "$minutos" -lt 28 ]; then toca=no; fi
+          fi
+          echo "toca=$toca" >> "$GITHUB_OUTPUT"
+
   publicar:
+    needs: turno
+    if: needs.turno.outputs.toca == 'si'
     runs-on: ubuntu-latest
     timeout-minutes: 32
     environment:

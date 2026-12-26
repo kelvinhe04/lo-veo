@@ -34,7 +34,7 @@ La barra de desplazamiento es un mapa de la tier list, y el puntero lleva al lad
 | Wikidata e Internet Archive | Películas de dominio público en Estados Unidos | API oficial, una vez al día |
 | Cinemeta | Tráilers, dirección y títulos que no están en la lista | Al abrir una ficha |
 
-GitHub Actions recolecta todo cada media hora (`tools/recolectar.mjs`), guarda el resultado y una foto diaria de las notas en la rama `datos`, y publica la página.
+GitHub Actions recolecta varias veces al día (`tools/recolectar.mjs`), guarda el resultado y una foto diaria de las notas en la rama `datos`, y publica la página.
 
 Cada categoría tiene dos partes. La primera (`anime.json`, `peliculas.json`…) es lo que se ve al entrar y se revisa seguido. La segunda (`anime-mas.json`, `peliculas-mas-0.json`…) es el resto del catálogo: la página la trae dos segundos después y se renueva por turnos. Los votos de cada drama solo están en su ficha, y MyDramaList se lee a través de un servicio pequeño, así que un drama poco conocido puede tardar unas horas en pasar de «Sin votos suficientes» a su tier.
 

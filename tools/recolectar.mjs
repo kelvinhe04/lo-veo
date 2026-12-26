@@ -1,5 +1,5 @@
 // Recolecta calificaciones, votos, calendario y dónde ver gratis, y deja JSON listos para la página.
-// Se ejecuta cada media hora en GitHub Actions; cada pasada parte de lo que dejó la anterior.
+// Se ejecuta varias veces al día en GitHub Actions, como mucho cada media hora; cada pasada parte de lo que dejó la anterior.
 //
 //   node tools/recolectar.mjs                 todo
 //   node tools/recolectar.mjs anime drama     solo esas partes: anime, drama, cine
