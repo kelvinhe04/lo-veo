@@ -242,6 +242,11 @@ const pruebas = {
       await p.locator('.servicio .poster').first().click();
       await p.locator('.videos button').first().click();
       const cuadro = p.locator('.pantalla :is(iframe, video)');
+      // Hay conexiones desde las que Internet Archive no responde: ahí lo que se revisa es que la página lo diga.
+      if (cat === 'peliculas' && !(await fetch('https://archive.org/', { signal: AbortSignal.timeout(15000) }).then((r) => r.ok, () => false))) {
+        ok('peliculas: avisa que Internet Archive no responde', await p.locator('.sin-video').waitFor({ timeout: 45000 }).then(() => true, () => false));
+        return;
+      }
       await cuadro.waitFor();
       let seg = 0;
       for (let i = 0; i < 24 && seg < 1; i++) {
