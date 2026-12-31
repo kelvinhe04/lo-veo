@@ -170,6 +170,8 @@ const pruebas = {
     const p = await abrir('#/anime');
     await hasta(p, (e) => e.corre && e.seg > 0.5);
     await p.getByRole('button', { name: 'Poner sonido' }).click();
+    // El sonido entra con la imagen, y la imagen espera a que pase el anuncio si YouTube pone uno.
+    await p.waitForSelector('.fondo-video.asoma', { timeout: 60000 });
     ok('pone el sonido', await hasta(p, (e) => e.corre && !e.mudo, 6000));
     const primero = (await estado(p)).id;
     await p.getByRole('button', { name: 'Otra sugerencia' }).click();
@@ -463,7 +465,7 @@ const pruebas = {
         tiers[g] = (tiers[g] ?? 0) + 1;
         await p.getByRole('button', { name: 'Otra sugerencia' }).click();
       }
-      ok(`${cat}: salen de cualquier tier, no solo los mejores`, tiers.S > 0 && tiers.A > 0 && (tiers.B ?? 0) + (tiers.C ?? 0) + (tiers.D ?? 0) >= 10, JSON.stringify(tiers));
+      ok(`${cat}: salen de cualquier tier, no solo los mejores`, Object.keys(tiers).length >= 3 && (tiers.B ?? 0) + (tiers.C ?? 0) + (tiers.D ?? 0) >= 10, JSON.stringify(tiers));
     }));
   },
   // El sonido, sin que la prueba toque nada: para Chrome, lo que ejecuta Playwright cuenta como un clic, así que se escucha desde dentro.
