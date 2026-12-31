@@ -40,6 +40,8 @@ function esperarToque(): void {
 esperarToque();
 void new Audio(SILENCIO).play().then(dejarSonar, () => {});
 const TACTIL = matchMedia('(pointer: coarse)').matches;
+/** Si el tráiler se está viendo ahora mismo. */
+const seVe = signal(false);
 
 /** Qué parte del cuadro es imagen, a lo ancho y a lo alto: muchos tráilers traen franjas negras grabadas. */
 async function sinFranjas(id: string): Promise<[number, number]> {
@@ -75,7 +77,7 @@ async function sinFranjas(id: string): Promise<[number, number]> {
  * El tráiler de la sugerencia, detrás del título. Se asoma cuando YouTube ya escondió sus botones y vuelve la imagen
  * mientras está detenido. Solo corre con la portada a la vista.
  */
-export function Pantalla({ video, t }: { video: string; t: Titulo }) {
+export function Pantalla({ video, t, alTerminar }: { video: string; t: Titulo; alTerminar: () => void }) {
   const escena = useRef<HTMLDivElement>(null);
   const marco = useRef<HTMLIFrameElement>(null);
   const aLaVista = useSignal(false);
@@ -87,6 +89,8 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
   /** Cuándo se encendió el sonido por última vez. */
   const encendido = useRef(0);
   const cuadro = useSignal<[number, number]>([1, 1]);
+  const fin = useRef(alTerminar);
+  fin.current = alTerminar;
 
   const orden = (func: string, ...args: unknown[]) => marco.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), YT);
   const andar = (si: boolean) => {
@@ -115,6 +119,12 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
 
     let reloj = 0;
     let duracion = 0;
+    let visto = false;
+    let termino = false;
+    const terminar = () => {
+      if (!termino) fin.current();
+      termino = true;
+    };
     // Corre escondido y mudo mientras YouTube quita sus botones, y el sonido entra a la vez que la imagen. No conviene
     // devolverlo al inicio al asomarse: cada salto vuelve a sacar los botones.
     const asomar = () => {
@@ -124,7 +134,7 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
       reloj = window.setTimeout(() => {
         if (!corre.value) return;
         ponerSonido();
-        asoma.value = true;
+        asoma.value = visto = true;
       }, ASOMO);
     };
     const oir = (e: MessageEvent) => {
@@ -134,15 +144,15 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
         oye.value = true;
         orden('addEventListener', 'onError');
       }
+      // El que falla después de haberse visto no está roto: se cuenta como terminado.
+      if (m.event === 'onError' && visto) return terminar();
       if (m.event === 'onError') rotos.value = new Set([...rotos.value, video]);
       const i = m.info ?? {};
       medir(i.videoData?.video_id);
       duracion = i.duration || duracion;
-      // Antes del final vuelve a empezar: así no salen los videos que YouTube recomienda al terminar.
-      if (duracion > 20 && i.currentTime > duracion - 1.5) {
-        orden('seekTo', 0, true);
-        asomar();
-      }
+      // Le toca al siguiente un poco antes del final: así no salen los videos que YouTube recomienda al terminar.
+      // Solo cuenta si se está viendo, para no confundirlo con el final de un anuncio.
+      if (asoma.value && (i.playerState === 0 || (duracion > 0 && i.currentTime > duracion - 1.5))) return terminar();
       if (typeof i.playerState !== 'number') return;
       // 1 corre, 2 pausado, 3 cargando.
       if (i.playerState === 1 && !corre.value) {
@@ -165,8 +175,12 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
       clearTimeout(reloj);
       document.removeEventListener('visibilitychange', alCambiar);
       removeEventListener('message', oir);
+      seVe.value = false;
     };
   }, []);
+  useSignalEffect(() => {
+    seVe.value = asoma.value;
+  });
 
   useSignalEffect(() => {
     // Detrás de una ficha abierta tampoco se ve.
@@ -187,7 +201,17 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
   }, [encendida.value, oye.value]);
 
   const opciones = `autoplay=1&mute=1&controls=0&playsinline=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&hl=es&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`;
-  const u = video.length === 11 ? `${YT}/embed/${video}?loop=1&playlist=${video}&${opciones}` : `${YT}/embed/videoseries?list=${video}&start=100&${opciones}`;
+  const u = video.length === 11 ? `${YT}/embed/${video}?${opciones}` : `${YT}/embed/videoseries?list=${video}&start=100&${opciones}`;
+  const [ancho, alto] = cuadro.value;
+  return (
+    <div class={`fondo-video${asoma.value ? ' asoma' : ''}`} ref={escena} style={{ '--ancho-util': ancho, '--alto-util': alto }}>
+      {encendida.value && <iframe ref={marco} src={u} title={`Tráiler de ${t.t}`} allow="autoplay; encrypted-media" tabIndex={-1} />}
+    </div>
+  );
+}
+
+/** Los botones de la portada. Van aparte del video para seguir en su sitio cuando cambia de uno a otro. */
+export function Mandos({ video, anterior, siguiente }: { video: boolean; anterior?: () => void; siguiente: () => void }) {
   const alternar = () => {
     automatico.value = !automatico.value;
     guardarLocal('trailer', automatico.value);
@@ -196,21 +220,17 @@ export function Pantalla({ video, t }: { video: string; t: Titulo }) {
     if (permitido.value) conSonido.value = !conSonido.value;
     else dejarSonar();
   };
-  const [ancho, alto] = cuadro.value;
   return (
-    <>
-      <div class={`fondo-video${asoma.value ? ' asoma' : ''}`} ref={escena} style={{ '--ancho-util': ancho, '--alto-util': alto }}>
-        {encendida.value && <iframe ref={marco} src={u} title={`Tráiler de ${t.t}`} allow="autoplay; encrypted-media" tabIndex={-1} />}
-      </div>
-      <p class="mandos">
-        <button class="redondo" aria-label={automatico.value ? 'Pausar tráiler' : 'Reproducir tráiler'} title={automatico.value ? 'Pausar' : 'Reproducir tráiler'} onClick={alternar}><Icono n={automatico.value ? 'pausa' : 'ver'} /></button>
-        {automatico.value && (
-          <button class="redondo sonido" aria-label={suena.value ? 'Quitar sonido' : 'Poner sonido'} title={suena.value ? 'Quitar sonido' : 'Poner sonido'} onClick={sonar}>
-            <Icono n={suena.value ? 'sonido' : 'mudo'} />
-          </button>
-        )}
-        {asoma.value && conSonido.value && !permitido.value && <span class="aviso-sonido">{TACTIL ? 'Toca la página para oírlo' : 'Haz clic en la página para oírlo'}</span>}
-      </p>
-    </>
+    <p class="mandos">
+      <button class="redondo" aria-label="Sugerencia anterior" title="Anterior" disabled={!anterior} onClick={anterior}><Icono n="izquierda" /></button>
+      {video && <button class="redondo" aria-label={automatico.value ? 'Pausar tráiler' : 'Reproducir tráiler'} title={automatico.value ? 'Pausar' : 'Reproducir tráiler'} onClick={alternar}><Icono n={automatico.value ? 'pausa' : 'ver'} /></button>}
+      <button class="redondo" aria-label="Sugerencia siguiente" title="Siguiente" onClick={siguiente}><Icono n="derecha" /></button>
+      {video && automatico.value && (
+        <button class="redondo sonido" aria-label={suena.value ? 'Quitar sonido' : 'Poner sonido'} title={suena.value ? 'Quitar sonido' : 'Poner sonido'} onClick={sonar}>
+          <Icono n={suena.value ? 'sonido' : 'mudo'} />
+        </button>
+      )}
+      {seVe.value && conSonido.value && !permitido.value && <span class="aviso-sonido">{TACTIL ? 'Toca la página para oírlo' : 'Haz clic en la página para oírlo'}</span>}
+    </p>
   );
 }

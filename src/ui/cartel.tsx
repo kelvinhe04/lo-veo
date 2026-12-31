@@ -7,7 +7,7 @@ import { tier } from '../puntaje';
 import { veredicto } from '../veredicto';
 import type { Categoria, Titulo } from '../tipos';
 import { verAlAbrir } from './ficha';
-import { Pantalla, alguno, rotos } from './pantalla';
+import { Mandos, Pantalla, alguno, rotos } from './pantalla';
 import { Icono } from './piezas';
 
 /** Lo que corre en la pantalla: el tráiler, o la lista oficial de episodios si no hay. */
@@ -42,20 +42,33 @@ function alAzar(cat: Categoria, l: Titulo[]): string {
   return clave;
 }
 
+/** Lo que ha salido en cada categoría desde que se abrió la página, para poder volver atrás. */
+const historia: Partial<Record<Categoria, string[]>> = {};
+
 const posterGrande = (u: string) => u.replace('/cover/medium/', '/cover/large/').replace(/(mydramalist\.com\/\w+_4)c/, '$1f').replace('/s332/', '/s718/');
 
 /** La pregunta de la página, hecha con un título concreto y ya respondida. */
 export function Cartel() {
   const { cat } = ruta.value;
-  const elegida = useSignal<{ clave: string; pedida: boolean } | null>(null);
+  const salieron = (historia[cat] ??= []);
+  /** Cuál de las que han salido se está viendo. A la que se volvió a propósito no se la cambia. */
+  const en = useSignal<{ i: number; fija: boolean } | null>(null);
   const l = candidatos.value;
-  // Sale una al azar cada vez que se entra. Si a la que salió sola no le corre el tráiler, le toca a otra; la que pidió la persona se queda.
-  const falta = l.length > 0 && !elegida.value?.pedida && !l.some((t) => claveDe(t) === elegida.value?.clave);
+  const sale = en.value ? salieron[en.value.i] : undefined;
+  const otra = () => {
+    if (l.length) en.value = { i: salieron.push(alAzar(cat, l)) - 1, fija: false };
+  };
+  const ir = (i: number, fija: boolean) => (i < salieron.length ? (en.value = { i, fija }) : otra());
+  // Sale una al azar cada vez que se entra. Si no le corre el tráiler, otra toma su lugar.
+  const falta = l.length > 0 && !en.value?.fija && !l.some((t) => claveDe(t) === sale);
   useLayoutEffect(() => {
-    if (falta) elegida.value = { clave: alAzar(cat, l), pedida: false };
-  }, [falta, elegida.value?.clave]);
-  const actual = elegida.value ? titulos.value.get(elegida.value.clave) : undefined;
-  if (!actual) return <section class="cartel vacia" aria-hidden="true" />;
+    if (!falta) return;
+    if (!en.value) return otra();
+    salieron[en.value.i] = alAzar(cat, l);
+    en.value = { ...en.value };
+  }, [falta, sale]);
+  const actual = sale ? titulos.value.get(sale) : undefined;
+  if (!actual || !en.value) return <section class="cartel vacia" aria-hidden="true" />;
   const t = actual;
   const clave = claveDe(t);
   const v = veredicto(t);
@@ -63,7 +76,7 @@ export function Cartel() {
   const plataforma = donde.value[clave]?.g?.[0];
   const aqui = completoAqui(clave);
   const video = videoDe(t);
-  const otra = () => (elegida.value = { clave: alAzar(cat, l), pedida: true });
+  const { i } = en.value;
   // Un nombre corto se escribe ancho y uno largo se angosta, para que todos llenen parecido.
   const largo = t.t.length + 7;
   const ancho = Math.round(Math.max(68, Math.min(140, 175 - largo * 2.4)));
@@ -88,7 +101,8 @@ export function Cartel() {
           <button class="boton suave" onClick={otra}><Icono n="otra" />Otra sugerencia</button>
         </p>
       </div>
-      {video && <Pantalla key={video} video={video} t={t} />}
+      <Mandos video={!!video} anterior={i > 0 ? () => ir(i - 1, true) : undefined} siguiente={() => ir(i + 1, true)} />
+      {video && <Pantalla key={`${i} ${video}`} video={video} t={t} alTerminar={() => ir(i + 1, false)} />}
     </section>
   );
 }

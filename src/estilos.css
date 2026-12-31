@@ -587,3 +587,9 @@ figcaption { font-weight: 600; margin-bottom: 10px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+/* En los teléfonos más angostos el nombre y los botones también caben en una sola línea. */
+@media (max-width: 350px) {
+  .cabecera { column-gap: 8px; }
+  .cabecera h1 { font-size: 1.25rem; }
+  .cabecera .boton { padding-inline: 12px; }
+}

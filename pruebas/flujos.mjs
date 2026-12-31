@@ -18,6 +18,27 @@ async function abrir(ruta) {
 }
 const lista = (p) => p.evaluate(() => JSON.parse(localStorage.getItem('lo-veo:lista') ?? '{}'));
 
+// Lo que suena y lo que se ve en la portada, contado desde dentro: lo que ejecuta Playwright le cuenta a Chrome como un clic.
+async function escuchar(n, ruta = '#/anime') {
+  const p = await (await n.newContext({ viewport: { width: 1280, height: 900 }, locale: 'es-PA' })).newPage();
+  const e = { suena: false, corre: false, ve: false, aviso: '', suelto: 0, parones: 0 };
+  p.on('console', (m) => {
+    if (!m.text().startsWith('@@')) return;
+    const antes = e.corre;
+    Object.assign(e, JSON.parse(m.text().slice(2)));
+    if (antes && !e.corre && e.ve) e.parones++;
+    if (e.suena && !e.ve) e.suelto++;
+  });
+  await p.addInitScript(() => {
+    const manda = (o) => console.log(`@@${JSON.stringify(o)}`);
+    if (window.top !== window) setInterval(() => { const v = document.querySelector('video'); if (v) manda({ corre: !v.paused, suena: !v.paused && !v.muted }); }, 60);
+    else setInterval(() => manda({ ve: !!document.querySelector('.fondo-video.asoma'), aviso: document.querySelector('.aviso-sonido')?.textContent ?? '' }), 60);
+  });
+  await p.goto(BASE + ruta);
+  const hasta = async (f, ms) => { for (const fin = Date.now() + ms; Date.now() < fin; await p.waitForTimeout(100)) if (f(e)) return true; return false; };
+  return { p, e, hasta };
+}
+
 const pruebas = {
   async progreso() {
     const p = await abrir('#/anime');
@@ -204,7 +225,8 @@ const pruebas = {
     await q.route('**/data/aqui.json*', (r) => r.fulfill({ json: {} }));
     // Las votaciones en vivo y el resto del catálogo traen tráilers buenos.
     await q.route(/graphql\.anilist\.co|data\/anime-mas/, (r) => r.abort());
-    await q.goto(`${BASE}#/anime`);
+    // Desde el principio de la carga: el error puede llegar antes de que termine.
+    await q.goto(`${BASE}#/anime`, { waitUntil: 'commit' });
     await q.waitForSelector('.fondo-video', { state: 'attached' });
     ok('un tráiler roto deja la imagen', await q.waitForSelector('.cartel:not(:has(.fondo-video)) .telon', { timeout: 15000 }).then(() => true, () => false));
     // Si solo falla el de la sugerencia, le toca a otra que sí tenga video; si fallan todos, no va saltando de título en título.
@@ -471,25 +493,6 @@ const pruebas = {
   // El sonido, sin que la prueba toque nada: para Chrome, lo que ejecuta Playwright cuenta como un clic, así que se escucha desde dentro.
   async sonido() {
     const libre = await chromium.launch({ headless: true, channel: 'chrome', args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required'] });
-    const escuchar = async (n) => {
-      const p = await (await n.newContext({ viewport: { width: 1280, height: 900 }, locale: 'es-PA' })).newPage();
-      const e = { suena: false, corre: false, ve: false, aviso: '', suelto: 0, parones: 0 };
-      p.on('console', (m) => {
-        if (!m.text().startsWith('@@')) return;
-        const antes = e.corre;
-        Object.assign(e, JSON.parse(m.text().slice(2)));
-        if (antes && !e.corre && e.ve) e.parones++;
-        if (e.suena && !e.ve) e.suelto++;
-      });
-      await p.addInitScript(() => {
-        const manda = (o) => console.log(`@@${JSON.stringify(o)}`);
-        if (window.top !== window) setInterval(() => { const v = document.querySelector('video'); if (v) manda({ corre: !v.paused, suena: !v.paused && !v.muted }); }, 60);
-        else setInterval(() => manda({ ve: !!document.querySelector('.fondo-video.asoma'), aviso: document.querySelector('.aviso-sonido')?.textContent ?? '' }), 60);
-      });
-      await p.goto(`${BASE}#/anime`);
-      const hasta = async (f, ms) => { for (const fin = Date.now() + ms; Date.now() < fin; await p.waitForTimeout(100)) if (f(e)) return true; return false; };
-      return { p, e, hasta };
-    };
     await Promise.all([
       (async () => {
         const { p, e, hasta } = await escuchar(libre);
@@ -515,6 +518,51 @@ const pruebas = {
       })(),
     ]);
     await libre.close();
+  },
+  // Al terminar un tráiler sigue otro título, y con las flechas se vuelve a los que ya salieron.
+  async seguidos() {
+    await Promise.all(['anime', 'peliculas'].map(async (cat) => {
+      const { p, e, hasta } = await escuchar(nav, `#/${cat}`);
+      const titulo = () => p.locator('.cartel h2').innerText();
+      const video = () => p.locator('.fondo-video iframe').getAttribute('src').then((u) => u.slice(39, 50));
+      const [atras, adelante] = ['Sugerencia anterior', 'Sugerencia siguiente'].map((name) => p.getByRole('button', { name }));
+      const seOye = (ms = 70000) => hasta((x) => x.ve && x.corre && x.suena, ms);
+      await hasta((x) => x.ve && x.corre, 70000);
+      ok(`${cat}: al entrar no hay anterior`, await atras.isDisabled());
+      await p.mouse.click(1240, 330);
+      await seOye(5000);
+      const vistos = [[await titulo(), await video()]];
+      for (const vez of ['uno', 'otro']) {
+        e.suelto = 0;
+        const dura = await p.frames().find((x) => /youtube/.test(x.url())).evaluate(() => document.querySelector('video').duration);
+        await p.evaluate((s) => document.querySelector('.fondo-video iframe').contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'seekTo', args: [s, true] }), '*'), dura - 5);
+        const paso = await p.waitForFunction((t) => document.querySelector('.cartel h2').innerText !== t, vistos.at(-1)[0], { timeout: 25000 }).then(() => true, () => false);
+        Object.assign(e, { ve: false, suena: false });
+        await p.waitForTimeout(500);
+        ok(`${cat}: al terminar ${vez}, sigue otro título con sonido y sin tocar nada`, paso && (await seOye()) && e.suelto <= 3, `${await titulo()} ${JSON.stringify(e)}`);
+        vistos.push([await titulo(), await video()]);
+      }
+      const esta = async (n) => { await p.waitForTimeout(500); return (await titulo()) === vistos[n][0] && (await video()) === vistos[n][1]; };
+      await atras.click();
+      ok(`${cat}: la flecha vuelve al anterior`, (await esta(1)) && (await seOye()), await titulo());
+      await atras.click();
+      ok(`${cat}: y al primero`, (await esta(0)) && (await atras.isDisabled()), await titulo());
+      await adelante.click();
+      await adelante.click();
+      ok(`${cat}: la otra flecha adelanta por los mismos`, await esta(2), await titulo());
+      await adelante.click();
+      await p.waitForTimeout(500);
+      const nuevo = await titulo();
+      ok(`${cat}: y después del último saca uno nuevo`, !vistos.some(([t]) => t === nuevo), nuevo);
+      await p.locator('.pestanas').getByRole('link', { name: 'Tabla' }).click();
+      await p.waitForSelector('.tabla');
+      await p.locator('.pestanas').getByRole('link', { name: 'Tier list' }).click();
+      await p.waitForSelector('.cartel h2');
+      await p.evaluate(() => scrollTo(0, 0));
+      await atras.click();
+      await p.waitForTimeout(300);
+      ok(`${cat}: recuerda los anteriores al volver de otra pestaña`, (await titulo()) === nuevo, await titulo());
+    }));
   },
   // Lo que sigue usa respuestas simuladas: votos que cambian, un episodio que sale y una cuenta de AniList conectada.
   async vivo() {
