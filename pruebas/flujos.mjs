@@ -150,7 +150,7 @@ const pruebas = {
     await Promise.all(['anime', 'drama', 'peliculas', 'series'].map(async (cat) => {
       const p = await abrir(`#/${cat}`);
       const corre = await hasta(p, (e) => e.corre && e.mudo && e.seg > 0.5);
-      ok(`${cat}: el tráiler arranca solo y sin sonido`, corre, `${await p.locator('.pregunta h2').innerText()} ${(await estado(p)).id.slice(0, 70)}`);
+      ok(`${cat}: el tráiler arranca solo`, corre, `${await p.locator('.pregunta h2').innerText()} ${(await estado(p)).id.slice(0, 70)}`);
       // YouTube a veces pone un anuncio antes: mientras dura se queda la imagen, así que aquí se espera a que pase.
       const asoma = await p.waitForSelector('.fondo-video.asoma', { timeout: 60000 }).then(() => true, () => false);
       const a = await botones(p);
@@ -158,12 +158,12 @@ const pruebas = {
       ok(`${cat}: se asoma ya sin los botones de YouTube`, asoma && a === 0 && (await botones(p)) === 0, `${a} a la vista`);
       const m = await p.evaluate(() => {
         const r = (s) => document.querySelector(s).getBoundingClientRect();
-        const [c, v, g] = [r('.cartel'), r('.fondo-video iframe'), r('.pestanas')];
+        const [c, v, g] = [r('.cartel'), r('.fondo-video iframe'), r('.pestanas')]; // La barra de pestañas no asoma.
         const e = getComputedStyle(document.querySelector('.fondo-video'));
         // Lo que queda del cuadro sin las franjas negras tiene que cubrir la portada entera.
         const w = v.width * e.getPropertyValue('--ancho-util');
         const h = v.height * e.getPropertyValue('--alto-util');
-        return { cubre: w >= c.width - 1 && h >= c.height - 1, llena: Math.abs(g.bottom - innerHeight) < 12, util: [e.getPropertyValue('--ancho-util'), e.getPropertyValue('--alto-util')].map((x) => Number(x).toFixed(2)).join(' x ') };
+        return { cubre: w >= c.width - 1 && h >= c.height - 1, llena: c.top === 0 && Math.abs(c.bottom - innerHeight) < 1 && g.top > innerHeight - 1, util: [e.getPropertyValue('--ancho-util'), e.getPropertyValue('--alto-util')].map((x) => Number(x).toFixed(2)).join(' x ') };
       });
       ok(`${cat}: llena la pantalla detrás del título`, m.cubre && m.llena, `parte útil ${m.util}`);
     }));
@@ -200,22 +200,33 @@ const pruebas = {
     await q.route('**/data/trailers.json*', (r) => r.fulfill({ json: { t: {} } }));
     await q.route('**/data/anime.json*', async (r) => { const d = await (await r.fetch()).json(); for (const t of d.titulos) t.tra = 'aaaaaaaaaaa'; await r.fulfill({ json: d }); });
     await q.route('**/data/aqui.json*', (r) => r.fulfill({ json: {} }));
+    // Las votaciones en vivo y el resto del catálogo traen tráilers buenos.
+    await q.route(/graphql\.anilist\.co|data\/anime-mas/, (r) => r.abort());
     await q.goto(`${BASE}#/anime`);
     await q.waitForSelector('.fondo-video', { state: 'attached' });
     ok('un tráiler roto deja la imagen', await q.waitForSelector('.cartel:not(:has(.fondo-video)) .telon', { timeout: 15000 }).then(() => true, () => false));
     // Si solo falla el de la sugerencia, le toca a otra que sí tenga video; si fallan todos, no va saltando de título en título.
-    const falso = (n) => async (r) => {
+    const falso = async (r) => {
       const d = await (await r.fetch()).json();
-      Object.keys(d.t).filter((k) => (n ? k === 'p:111161' : k[0] === 'p')).forEach((k, i) => (d.t[k] = [`aaaaaaaa${100 + i}`, d.dia]));
+      Object.keys(d.t).filter((k) => k[0] === 'p').forEach((k, i) => (d.t[k] = [`aaaaaaaa${100 + i}`, d.dia]));
       await r.fulfill({ json: d });
     };
-    const [uno, todos] = await Promise.all([1, 0].map(async (n) => {
+    // Con solo dos tráilers, uno roto, da igual con cuál empiece: termina en el que sirve.
+    const soloDos = async (r) => {
+      const d = await (await r.fetch()).json();
+      d.t = { 'p:111161': ['aaaaaaaaaaa', d.dia], 'p:68646': d.t['p:68646'] };
+      await r.fulfill({ json: d });
+    };
+    const [primera, segunda, todos] = await Promise.all([[soloDos, 0], [soloDos, 0.999], [falso, 0]].map(async ([datos, azar]) => {
       const x = await (await nav.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-      await x.route('**/data/trailers.json*', falso(n));
+      await x.addInitScript((n) => (Math.random = () => n), azar);
+      await x.route('**/data/trailers.json*', datos);
+      await x.route('**/data/aqui.json*', (r) => r.fulfill({ json: {} }));
       await x.goto(`${BASE}#/peliculas`);
       return x;
     }));
-    ok('si un tráiler falla, pasa a otra sugerencia', (await hasta(uno, (e) => e.corre && e.seg > 0.5)) && !/Sueño de fuga/.test(await uno.locator('.cartel h2').innerText()), await uno.locator('.cartel h2').innerText());
+    const quedan = await Promise.all([primera, segunda].map(async (x) => ((await hasta(x, (e) => e.corre && e.seg > 0.5)) ? x.locator('.cartel h2').innerText() : 'no corre')));
+    ok('si un tráiler falla, pasa a otra sugerencia', quedan.every((x) => /El [Pp]adrino/.test(x)), quedan.join(' | '));
     await todos.waitForSelector('.cartel:not(:has(.fondo-video)) .telon', { timeout: 20000 });
     const quieta = await todos.locator('.cartel h2').innerText();
     await todos.waitForTimeout(4000);
@@ -319,7 +330,7 @@ const pruebas = {
     const arriba = await calor();
     await p.locator('.tB h2').scrollIntoViewIfNeeded();
     await p.evaluate(() => scrollTo(0, document.querySelector('.tB').offsetTop - 60));
-    await p.waitForTimeout(400);
+    await p.waitForFunction((c) => getComputedStyle(document.documentElement).getPropertyValue('--calor').trim() !== c, arriba, { timeout: 4000 }).catch(() => {});
     ok('la barra cambia con el tier', (await calor()) !== arriba && (await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--pista'))).includes('gradient'), `${arriba} -> ${await calor()}`);
     await p.getByRole('button', { name: /puntero/i }).click();
     ok('se puede volver al puntero normal', !/url\(/.test(await p.evaluate(() => getComputedStyle(document.body).cursor)));
@@ -391,6 +402,117 @@ const pruebas = {
     await q.locator('.ficha .sinopsis').waitFor({ timeout: 20000 });
     ok('enlace directo con sinopsis en español', (await q.locator('.sinopsis').getAttribute('lang')) === 'es' && (await q.locator('.parecidos li').count()) > 3, (await q.locator('.parecidos li').allInnerTexts()).join(', '));
     ok('serie con sus notas', /IMDb/.test(await q.locator('.calificaciones').innerText()), (await q.locator('.calificaciones').innerText()).replace(/\s+/g, ' ').slice(0, 160));
+  },
+  // Todo se alcanza con un mouse normal, que no se mueve de lado.
+  async filas() {
+    const p = await abrir('#/anime');
+    const fila = p.locator('.pronto ul');
+    const donde = () => fila.evaluate((e) => [Math.round(e.scrollLeft), e.scrollWidth - e.clientWidth]);
+    const quieta = async () => { for (let a = -1, b = 0; a !== b; ) { a = b; await p.waitForTimeout(250); [b] = await donde(); } return donde(); };
+    await fila.scrollIntoViewIfNeeded();
+    const [antes, sigue] = ['Ver los anteriores', 'Ver los siguientes'].map((name) => p.getByRole('button', { name }));
+    ok('Sale pronto empieza al principio', (await quieta())[0] === 0 && (await antes.isDisabled()) && !(await sigue.isDisabled()));
+    await sigue.click();
+    await p.waitForFunction(() => document.querySelector('.pronto ul').scrollLeft > 0, null, { timeout: 5000 }).catch(() => {});
+    const [uno, tope] = await quieta();
+    ok('la flecha avanza', uno > 200, `${uno} de ${tope}`);
+    for (let i = 0; i < 12 && !(await sigue.isDisabled()); i++) { await sigue.click(); await quieta(); }
+    ok('las flechas llegan al último', (await quieta())[0] >= tope - 4 && (await sigue.isDisabled()), (await donde()).join(' de '));
+    ok('el último se ve entero', await fila.evaluate((e) => e.lastElementChild.getBoundingClientRect().right <= e.getBoundingClientRect().right - 40));
+    for (let i = 0; i < 12 && !(await antes.isDisabled()); i++) { await antes.click(); await quieta(); }
+    ok('y vuelven al primero', (await quieta())[0] <= 4);
+    const c = await fila.boundingBox();
+    await p.mouse.move(c.x + 60, c.y + c.height - 7);
+    await p.mouse.down();
+    await p.mouse.move(c.x + 360, c.y + c.height - 7, { steps: 8 });
+    await p.mouse.up();
+    ok('la barra se arrastra', (await quieta())[0] > 200, (await donde()).join(' de '));
+    // Ninguna otra fila puede esconder algo de lado sin barra a la vista.
+    const ocultas = [];
+    for (const cat of ['anime', 'drama', 'peliculas', 'series']) for (const w of [1920, 1280, 1000, 800, 700, 560]) {
+      await p.setViewportSize({ width: w, height: 800 });
+      await p.evaluate((h) => (location.hash = h), `#/${cat}`);
+      await p.waitForSelector('.tier .poster:not(.hueso)');
+      ocultas.push(...(await p.evaluate(([cat, w]) => [...document.querySelectorAll('body *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && /auto|scroll/.test(getComputedStyle(e).overflowX) && getComputedStyle(e).scrollbarWidth === 'none').map((e) => `${cat} ${w} ${e.className || e.parentElement.className}`), [cat, w])));
+    }
+    ok('no hay más filas que solo se muevan con trackpad', !ocultas.length, ocultas.join(', '));
+    await p.setViewportSize({ width: 1280, height: 900 });
+    const menus = await p.locator('.filtros select').evaluateAll((l) => l.map((e) => { const s = getComputedStyle(e); return s.appearance === 'none' && s.backgroundImage.startsWith('url') && parseFloat(s.paddingRight) >= 34 && s.backgroundColor !== 'rgba(0, 0, 0, 0)'; }));
+    ok('los menús tienen la flecha separada del borde', menus.length === 4 && menus.every(Boolean), `${menus.length} menús`);
+    await p.locator('.pestanas').getByRole('link', { name: 'Tabla' }).click();
+    await p.waitForSelector('.tabla');
+    const tabla = await p.evaluate(() => scrollY);
+    await p.locator('.pestanas').getByRole('link', { name: 'Tier list' }).click();
+    await p.waitForSelector('.cartel');
+    ok('volver a la tier list muestra la lista', tabla === 0 && (await p.evaluate(() => Math.abs(document.querySelector('.pestanas').getBoundingClientRect().top) < 2)));
+  },
+  // Cada vez que se entra sale un título distinto, de cualquier tier.
+  async azar() {
+    await Promise.all(['anime', 'drama', 'peliculas', 'series'].map(async (cat) => {
+      const p = await abrir(`#/${cat}`);
+      const sale = async () => { await p.waitForSelector('.cartel h2'); return p.locator('.cartel h2').innerText(); };
+      const l = [await sale()];
+      for (let i = 0; i < 7; i++) {
+        await p.reload();
+        l.push(await sale());
+      }
+      ok(`${cat}: al entrar ocho veces salen ocho distintos`, new Set(l).size === 8, l.map((x) => x.replace(/^¿Veo |\?$/g, '')).join(' | '));
+      const tiers = {};
+      for (let i = 0; i < 60; i++) {
+        const g = await p.locator('.cartel .respuesta span').innerText();
+        tiers[g] = (tiers[g] ?? 0) + 1;
+        await p.getByRole('button', { name: 'Otra sugerencia' }).click();
+      }
+      ok(`${cat}: salen de cualquier tier, no solo los mejores`, tiers.S > 0 && tiers.A > 0 && (tiers.B ?? 0) + (tiers.C ?? 0) + (tiers.D ?? 0) >= 10, JSON.stringify(tiers));
+    }));
+  },
+  // El sonido, sin que la prueba toque nada: para Chrome, lo que ejecuta Playwright cuenta como un clic, así que se escucha desde dentro.
+  async sonido() {
+    const libre = await chromium.launch({ headless: true, channel: 'chrome', args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required'] });
+    const escuchar = async (n) => {
+      const p = await (await n.newContext({ viewport: { width: 1280, height: 900 }, locale: 'es-PA' })).newPage();
+      const e = { suena: false, corre: false, ve: false, aviso: '', suelto: 0, parones: 0 };
+      p.on('console', (m) => {
+        if (!m.text().startsWith('@@')) return;
+        const antes = e.corre;
+        Object.assign(e, JSON.parse(m.text().slice(2)));
+        if (antes && !e.corre && e.ve) e.parones++;
+        if (e.suena && !e.ve) e.suelto++;
+      });
+      await p.addInitScript(() => {
+        const manda = (o) => console.log(`@@${JSON.stringify(o)}`);
+        if (window.top !== window) setInterval(() => { const v = document.querySelector('video'); if (v) manda({ corre: !v.paused, suena: !v.paused && !v.muted }); }, 60);
+        else setInterval(() => manda({ ve: !!document.querySelector('.fondo-video.asoma'), aviso: document.querySelector('.aviso-sonido')?.textContent ?? '' }), 60);
+      });
+      await p.goto(`${BASE}#/anime`);
+      const hasta = async (f, ms) => { for (const fin = Date.now() + ms; Date.now() < fin; await p.waitForTimeout(100)) if (f(e)) return true; return false; };
+      return { p, e, hasta };
+    };
+    await Promise.all([
+      (async () => {
+        const { p, e, hasta } = await escuchar(libre);
+        ok('con permiso del navegador, suena solo', await hasta((x) => x.ve && x.suena, 70000), JSON.stringify(e));
+        await p.waitForTimeout(3000);
+        ok('y sigue corriendo, sin sonido suelto ni avisos', e.corre && e.suena && e.suelto <= 3 && !e.parones && !e.aviso, JSON.stringify(e));
+      })(),
+      (async () => {
+        const { p, e, hasta } = await escuchar(nav);
+        ok('sin permiso, corre mudo y avisa', await hasta((x) => x.ve && x.corre && !x.suena && /clic/.test(x.aviso), 70000), JSON.stringify(e));
+        await p.waitForTimeout(3000);
+        ok('sin detenerse', e.corre && !e.parones);
+        await p.mouse.click(1240, 330);
+        ok('con un clic en cualquier parte, suena', await hasta((x) => x.corre && x.suena && !x.aviso, 5000), JSON.stringify(e));
+        await p.getByRole('button', { name: 'Quitar sonido' }).click();
+        ok('el botón lo calla', await hasta((x) => x.corre && !x.suena, 4000));
+      })(),
+      (async () => {
+        const { p, hasta } = await escuchar(nav);
+        await hasta((x) => x.ve && x.corre, 70000);
+        await p.locator('.mandos .sonido').click();
+        ok('el primer clic en el propio botón también lo enciende', await hasta((x) => x.corre && x.suena, 5000));
+      })(),
+    ]);
+    await libre.close();
   },
   // Lo que sigue usa respuestas simuladas: votos que cambian, un episodio que sale y una cuenta de AniList conectada.
   async vivo() {

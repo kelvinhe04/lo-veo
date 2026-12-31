@@ -9,7 +9,7 @@ Tier lists de anime, C-dramas, películas y series con los votos de la gente, pa
 - **Cuatro categorías separadas**: anime, C-drama, películas y series, cada una con su tier list, tabla, calendario y lista personal.
 - **Catálogos completos.** En anime, todo lo que más de mil personas tienen en su lista de AniList. En películas y series, todo lo que tiene en IMDb los votos que hacen falta para una nota (800 y 500). En C-drama, todo lo chino, taiwanés y de Hong Kong que hay en MyDramaList desde 1970. Lo que no llega a eso se encuentra igual desde el buscador. Dentro de cada tier van primero los más conocidos, y se puede cambiar a la mejor nota primero.
 - **Votos al día.** En anime y C-drama se vuelven a leer mientras la página está abierta, y un título cambia de tier cuando su nota cruza el corte. En películas y series cambian una vez al día, que es cuando IMDb publica los suyos.
-- **Tráiler en la portada.** La sugerencia trae su tráiler a pantalla completa detrás del título, sin sonido y con botones para pausarlo y ponerle sonido. Se asoma cuando YouTube esconde sus controles, se agranda para dejar fuera las franjas negras y se detiene cuando no está a la vista. Las reglas de YouTube piden no poner nada encima de su reproductor; si un tráiler falla pasa a otra sugerencia, y si YouTube los bloquea todos queda la imagen.
+- **Tráiler en la portada.** Cada vez que se entra sale un título al azar, de cualquier tier, con su tráiler a pantalla completa detrás. Suena desde el principio si el navegador lo permite; si no, con el primer clic o tecla en la página. Tiene botones para pausarlo y quitarle el sonido. Se asoma cuando YouTube esconde sus controles, se agranda para dejar fuera las franjas negras y se detiene cuando no está a la vista. Las reglas de YouTube piden no poner nada encima de su reproductor; si un tráiler falla pasa a otra sugerencia, y si YouTube los bloquea todos queda la imagen.
 - **Ver gratis.** Episodios de canales oficiales de YouTube y clásicos de Internet Archive se reproducen dentro de la página. Lo que está gratis en otros servicios (Pluto TV, Plex, ViX, Viki…) lleva enlace directo al título, según el país. Solo entran fuentes con permiso para pasar cada título.
 - **Completo o en emisión.** Cada póster dice si ya terminó o cuánto falta para el próximo episodio. La ficha añade cada cuánto sale y cuándo terminaría.
 - **Avisos.** Notificaciones con la página abierta y archivo `.ics` para que tu calendario te avise aunque esté cerrada.
@@ -40,7 +40,7 @@ Cada categoría tiene dos partes. La primera (`anime.json`, `peliculas.json`…)
 
 Las listas de YouTube están en `datos/youtube.json` y se renuevan a mano con `node tools/youtube.mjs`: busca en canales oficiales y descarta las listas que no traen episodios completos.
 
-A los servidores de GitHub YouTube no les dice si un tráiler se deja insertar en otra página. `node tools/revisar-trailers.mjs`, corrido desde una conexión de casa, anota en `datos/trailers-no-corren.json` los que no, para que el recolector busque otro.
+A los servidores de GitHub YouTube no les dice si un tráiler se deja insertar en otra página. `node tools/revisar-trailers.mjs`, corrido desde una conexión de casa, busca los que falten y anota en `datos/trailers-no-corren.json` los que no, para que el recolector busque otro.
 
 ## Usarlo en local
 

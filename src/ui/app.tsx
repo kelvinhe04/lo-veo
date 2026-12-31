@@ -1,6 +1,6 @@
 import { useSignal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
-import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'preact/hooks';
 import { agregar, buscarFuera, completas } from '../datos';
 import { CATEGORIAS, porId, porK } from '../categorias';
 import { carga, claveDe, cuentasAbiertas, enlace, enlaceTitulo, generado, mensaje, minuto, ruta, tema, titulos, type Tema, type Vista } from '../estado';
@@ -188,12 +188,19 @@ function Pestanas() {
   const pendientes = Object.values(lista.value)
     .filter((e) => e.clave[0] === porId[cat].k)
     .reduce((s, e) => s + sinVer(e, titulos.value.get(e.clave)), 0);
+  // La portada llena la pantalla: quien llega a la tier list desde otra pestaña quiere ver la lista, no volver a pasar por ella.
+  const tocada = useRef(false);
+  useLayoutEffect(() => {
+    if (!tocada.current) return;
+    tocada.current = false;
+    scrollTo(0, vista === 'tiers' ? document.querySelector<HTMLElement>('.cartel')!.getBoundingClientRect().bottom + scrollY : 0);
+  }, [vista]);
   const P: [Vista, string][] = [['tiers', 'Tier list'], ['gratis', 'Ver gratis'], ['tabla', 'Tabla'], ['calendario', 'Calendario'], ['lista', 'Mi lista']];
   return (
     <div class="pestanas">
       <nav aria-label="Vistas">
         {P.map(([v, n]) => (
-          <a key={v} href={enlace(cat, v)} aria-current={vista === v ? 'page' : undefined}>
+          <a key={v} href={enlace(cat, v)} aria-current={vista === v ? 'page' : undefined} onClick={() => (tocada.current = v !== vista)}>
             {n}
             {v === 'lista' && pendientes > 0 && <span class="cuenta" title={cuenta(pendientes, 'episodio sin ver', 'episodios sin ver')}>{pendientes}</span>}
           </a>

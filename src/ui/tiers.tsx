@@ -1,5 +1,6 @@
 import { computed, useSignal } from '@preact/signals';
-import { useEffect } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef } from 'preact/hooks';
 import { mostrar } from '../datos';
 import { porId } from '../categorias';
 import { PAISES_VER, claveDe, deCategoria, enlaceTitulo, esGratis, filtrar, filtro, minuto, orden, ordenar, pais, quitarFiltros, ruta, type Orden } from '../estado';
@@ -7,7 +8,7 @@ import { lista } from '../lista';
 import { CORTES, MINIMO, nota, tier, votos } from '../puntaje';
 import { cuenta, dec, epCorto, falta, genero as nombreGenero, nombrePais, nf } from '../texto';
 import type { Tier, Titulo } from '../tipos';
-import { Poster, Vacio } from './piezas';
+import { Icono, Poster, Vacio } from './piezas';
 
 /** Lo que pasa los filtros. Son decenas de miles de títulos: se calcula una vez y se guarda hasta que algo cambie. */
 export const filtrados = computed((): Titulo[] => {
@@ -105,6 +106,34 @@ export function Tiers() {
   );
 }
 
+/** Una fila más larga que la página. Un mouse normal no se mueve de lado: lleva flechas, y una barra que se puede arrastrar. */
+function Fila({ children }: { children: ComponentChildren }) {
+  const fila = useRef<HTMLUListElement>(null);
+  const antes = useSignal(false);
+  const despues = useSignal(false);
+  const mirar = () => {
+    const { scrollLeft, clientWidth, scrollWidth } = fila.current!;
+    antes.value = scrollLeft > 4;
+    despues.value = scrollLeft + clientWidth < scrollWidth - 4;
+  };
+  useEffect(() => {
+    const o = new ResizeObserver(mirar);
+    o.observe(fila.current!);
+    return () => o.disconnect();
+  }, []);
+  // Los títulos cambian de un filtro a otro, y con ellos el largo.
+  useEffect(mirar);
+  const mover = (hacia: 1 | -1) => fila.current!.scrollBy({ left: hacia * fila.current!.clientWidth * 0.8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const cabe = !antes.value && !despues.value;
+  return (
+    <>
+      {!cabe && <button class="redondo" aria-label="Ver los anteriores" title="Anteriores" disabled={!antes.value} onClick={() => mover(-1)}><Icono n="izquierda" /></button>}
+      <ul ref={fila} onScroll={mirar}>{children}</ul>
+      {!cabe && <button class="redondo" aria-label="Ver los siguientes" title="Siguientes" disabled={!despues.value} onClick={() => mover(1)}><Icono n="derecha" /></button>}
+    </>
+  );
+}
+
 function SalePronto() {
   const s = minuto.value;
   const mia = lista.value;
@@ -119,7 +148,7 @@ function SalePronto() {
   return (
     <section class="pronto" aria-label="Próximos episodios">
       <h2>Sale pronto</h2>
-      <ul>
+      <Fila>
         {l.map((t) => (
           <li key={t.id}>
             <a href={enlaceTitulo(t)}>
@@ -131,7 +160,7 @@ function SalePronto() {
             </a>
           </li>
         ))}
-      </ul>
+      </Fila>
     </section>
   );
 }

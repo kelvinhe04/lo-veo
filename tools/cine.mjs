@@ -354,7 +354,7 @@ export async function recolectarCine() {
   let peliculas = pp.titulos;
   let series = ps.titulos;
 
-  if (pp.dia !== DIA || ps.dia !== DIA || pp.receta !== RECETA || !(await leer('trailers.json', null))) {
+  if (pp.dia !== DIA || ps.dia !== DIA || pp.receta !== RECETA) {
     const resto = prepararCatalogo(votosImdb());
     const [cp, cs, votos, { l: libres, completo }] = await Promise.all([
       catalogo('p'),
@@ -403,7 +403,6 @@ export async function recolectarCine() {
     const extra = {};
     for (const t of [...anime.titulos, ...drama.titulos]) if (t.fondo?.includes('justwatch')) extra[`${t.k}:${t.id}`] = t.fondo;
     await guardar('fondos.json', extra);
-    await recolectarTrailers([...anime.titulos, ...drama.titulos, ...peliculas, ...series]).catch((e) => log('  fallo:', e.message));
 
     const youtube = JSON.parse(await readFile(new URL('../datos/youtube.json', import.meta.url), 'utf8'));
     const aqui = Object.fromEntries(Object.entries(youtube).map(([k, l]) => [k, l.map(({ t, ...x }) => x)]));
@@ -444,6 +443,11 @@ export async function recolectarCine() {
   for (const t of series) estadoSerie(t);
   await guardar('series.json', { gen: AHORA, dia: ps.dia, titulos: series });
 
+  // Los tráilers van a la vez que las series, que se leen de otra página. El anime sin imagen ancha y los dramas la tienen aparte.
+  const anchas = await leer('fondos.json', {});
+  for (const t of [...anime.titulos, ...drama.titulos]) t.fondo ??= anchas[`${t.k}:${t.id}`];
+  const trailers = recolectarTrailers([...anime.titulos, ...drama.titulos, ...peliculas, ...series]).catch((e) => log('  fallo:', e.message));
+
   // Series: primero las nuevas, luego las que tienen episodio cerca y de a poco el resto.
   const edad = (t) => AHORA - (t.revTv ?? 0);
   const cola = [
@@ -462,5 +466,6 @@ export async function recolectarCine() {
   for (const t of series) estadoSerie(t);
   log(`series: ${hechas} de ${cola.length} revisadas en TVmaze, ${fallos} fallos, ${series.filter((t) => t.est === 'emision').length} en emisión`);
   await guardar('series.json', { gen: AHORA, dia: ps.dia, titulos: series });
+  await trailers;
   return { peliculas, series };
 }
